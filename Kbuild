@@ -6,34 +6,52 @@ else
 	KERNEL_BUILD := n
 endif
 
+$(warning " SRI 1 WLAN_ROOT  $(WLAN_ROOT) - Kbuild")
 ifeq ($(KERNEL_BUILD), y)
 	# These are provided in external module based builds
 	# Need to explicitly define for Kernel-based builds
 	MODNAME := wlan
 	WLAN_ROOT := drivers/staging/qcacld-3.0
-	WLAN_COMMON_ROOT := ../qca-wifi-host-cmn
+	WLAN_COMMON_ROOT := cmn
 	WLAN_COMMON_INC := $(WLAN_ROOT)/$(WLAN_COMMON_ROOT)
 	WLAN_FW_API := $(WLAN_ROOT)/../fw-api/
 	WLAN_PROFILE := default
+$(warning " SRI 2 - Kbuild")
 endif
 
-WLAN_COMMON_ROOT ?= ../qca-wifi-host-cmn
+$(warning " SRI 2 WLAN_COMMON_INC  $(WLAN_COMMON_INC), WLAN_COMMON_ROOT  $(WLAN_COMMON_ROOT), WLAN_FW_API  $(WLAN_FW_API) WLAN_ROOT  $(WLAN_ROOT)- Kbuild")
+WLAN_COMMON_ROOT ?= cmn
 WLAN_COMMON_INC ?= $(WLAN_ROOT)/$(WLAN_COMMON_ROOT)
 WLAN_FW_API ?= $(WLAN_ROOT)/../fw-api/
 WLAN_PROFILE ?= default
 CONFIG_QCA_CLD_WLAN_PROFILE ?= $(WLAN_PROFILE)
 DEVNAME ?= wlan
+WLAN_PLATFORM_INC ?= $(WLAN_ROOT)/../platform/inc
 
+$(warning " SRI 2 WLAN_COMMON_ROOT  $(WLAN_COMMON_ROOT), WLAN_COMMON_INC  $(WLAN_COMMON_INC), WLAN_FW_API $(WLAN_FW_API), CONFIG_QCA_CLD_WLAN_PROFILE = $(CONFIG_QCA_CLD_WLAN_PROFILE) - Kbuild")
 ifeq ($(KERNEL_BUILD), n)
+$(warning " SRI 3 ANDROID_BUILD_TOP  $(ANDROID_BUILD_TOP), WLAN_ROOT  $(WLAN_ROOT) - Kbuild")
 ifneq ($(ANDROID_BUILD_TOP),)
       ANDROID_BUILD_TOP_REL := $(shell python -c "import os.path; print(os.path.relpath('$(ANDROID_BUILD_TOP)'))")
       override WLAN_ROOT := $(ANDROID_BUILD_TOP_REL)/$(WLAN_ROOT)
       override WLAN_COMMON_INC := $(ANDROID_BUILD_TOP_REL)/$(WLAN_COMMON_INC)
       override WLAN_FW_API := $(ANDROID_BUILD_TOP_REL)/$(WLAN_FW_API)
+$(warning " SRI 4 ANDROID_BUILD_TOP_REL = $(ANDROID_BUILD_TOP_REL), WLAN_ROOT = $(WLAN_ROOT), WLAN_COMMON_INC = $(WLAN_COMMON_INC), WLAN_FW_API = $(WLAN_FW_API) - Kbuild")
 endif
 endif
-
+#CFG80211_MLO_KEY_OPERATION_SUPPORT
+# Used to indicate the Linux Kernel contains support for ML key operation
+# support.
+#
+# This feature was backported to Android Common Kernel 5.15 via:
+# https://android-review.googlesource.com/c/kernel/common/+/2173923
+found = $(shell if grep -qF "nl80211_validate_key_link_id" $(srctree)/net/wireless/nl80211.c; then echo "yes" ;else echo "no" ;fi;)
+ifeq ($(findstring yes, $(found)), yes)
+cppflags-y += -DCFG80211_MLO_KEY_OPERATION_SUPPORT
+endif
+$(warning " SRI 4 CONFIG_QCA_CLD_WLAN_PROFILE = $(CONFIG_QCA_CLD_WLAN_PROFILE), WLAN_ROOT = $(WLAN_ROOT) - Kbuild")
 include $(WLAN_ROOT)/configs/$(CONFIG_QCA_CLD_WLAN_PROFILE)_defconfig
+$(warning " SRI 41 CONFIG_QCA_CLD_WLAN_PROFILE = $(CONFIG_QCA_CLD_WLAN_PROFILE), WLAN_ROOT = $(WLAN_ROOT) - Kbuild")
 
 # add configurations in WLAN_CFG_OVERRIDE
 ifneq ($(WLAN_CFG_OVERRIDE),)
@@ -83,9 +101,11 @@ HDD_DIR :=	core/hdd
 HDD_INC_DIR :=	$(HDD_DIR)/inc
 HDD_SRC_DIR :=	$(HDD_DIR)/src
 
+$(warning " SRI 5 HDD_INC_DIR = $(HDD_INC_DIR), HDD_SRC_DIR = $(HDD_SRC_DIR), WLAN_ROOT = $(WLAN_ROOT) - Kbuild")
 HDD_INC := 	-I$(WLAN_ROOT)/$(HDD_INC_DIR) \
 		-I$(WLAN_ROOT)/$(HDD_SRC_DIR)
 
+$(warning " SRI 6 HDD_INC = $(HDD_INC) - Kbuild")
 HDD_OBJS := 	$(HDD_SRC_DIR)/wlan_hdd_assoc.o \
 		$(HDD_SRC_DIR)/wlan_hdd_cfg.o \
 		$(HDD_SRC_DIR)/wlan_hdd_cfg80211.o \
@@ -807,11 +827,13 @@ QDF_LINUX_OBJ_DIR := $(WLAN_COMMON_ROOT)/$(QDF_OS_LINUX_SRC_DIR)
 QDF_TEST_DIR := $(QDF_OS_DIR)/test
 QDF_TEST_OBJ_DIR := $(WLAN_COMMON_ROOT)/$(QDF_TEST_DIR)
 
+$(warning " SRI 6 QDF_OS_INC_DIR = $(QDF_OS_INC_DIR), QDF_OS_SRC_DIR = $(QDF_OS_SRC_DIR), QDF_OS_LINUX_SRC_DIR = $(QDF_OS_LINUX_SRC_DIR), QDF_OBJ_DIR = $(QDF_OBJ_DIR), QDF_LINUX_OBJ_DIR = $(QDF_LINUX_OBJ_DIR) - Kbuild")
 QDF_INC := \
 	-I$(WLAN_COMMON_INC)/$(QDF_OS_INC_DIR) \
 	-I$(WLAN_COMMON_INC)/$(QDF_OS_LINUX_SRC_DIR) \
 	-I$(WLAN_COMMON_INC)/$(QDF_TEST_DIR)
 
+$(warning " SRI 6 QDF_INC = $(QDF_INC) - Kbuild")
 QDF_OBJS := \
 	$(QDF_LINUX_OBJ_DIR)/qdf_crypto.o \
 	$(QDF_LINUX_OBJ_DIR)/qdf_defer.o \
@@ -2175,33 +2197,39 @@ HIF_SDIO_NATIVE_INC_DIR := $(HIF_SDIO_NATIVE_DIR)/include
 HIF_SDIO_NATIVE_SRC_DIR := $(HIF_SDIO_NATIVE_DIR)/src
 
 HIF_INC := -I$(WLAN_COMMON_INC)/$(HIF_DIR)/inc \
-	   -I$(WLAN_COMMON_INC)/$(HIF_DIR)/src
+	   -I$(WLAN_COMMON_INC)/$(HIF_DIR)/src 
 
+$(warning " SAI HDD_INC ")
 ifeq ($(CONFIG_HIF_PCI), y)
+$(warning " SAI HDD_INC PCI ")
 HIF_INC += -I$(WLAN_COMMON_INC)/$(HIF_DISPATCHER_DIR)
 HIF_INC += -I$(WLAN_COMMON_INC)/$(HIF_PCIE_DIR)
 HIF_INC += -I$(WLAN_COMMON_INC)/$(HIF_CE_DIR)
 endif
 
 ifeq ($(CONFIG_HIF_IPCI), y)
+$(warning " SAI HDD_INC IPCI ")
 HIF_INC += -I$(WLAN_COMMON_INC)/$(HIF_DISPATCHER_DIR)
 HIF_INC += -I$(WLAN_COMMON_INC)/$(HIF_IPCIE_DIR)
 HIF_INC += -I$(WLAN_COMMON_INC)/$(HIF_CE_DIR)
 endif
 
 ifeq ($(CONFIG_HIF_SNOC), y)
+$(warning " SAI HDD_INC SNOC ")
 HIF_INC += -I$(WLAN_COMMON_INC)/$(HIF_DISPATCHER_DIR)
 HIF_INC += -I$(WLAN_COMMON_INC)/$(HIF_SNOC_DIR)
 HIF_INC += -I$(WLAN_COMMON_INC)/$(HIF_CE_DIR)
 endif
 
 ifeq ($(CONFIG_HIF_USB), y)
+$(warning " SAI HDD_INC USB ")
 HIF_INC += -I$(WLAN_COMMON_INC)/$(HIF_DISPATCHER_DIR)
 HIF_INC += -I$(WLAN_COMMON_INC)/$(HIF_USB_DIR)
 HIF_INC += -I$(WLAN_COMMON_INC)/$(HIF_CE_DIR)
 endif
 
 ifeq ($(CONFIG_HIF_SDIO), y)
+$(warning " SAI HDD_INC SDIO ")
 HIF_INC += -I$(WLAN_COMMON_INC)/$(HIF_DISPATCHER_DIR)
 HIF_INC += -I$(WLAN_COMMON_INC)/$(HIF_SDIO_DIR)
 HIF_INC += -I$(WLAN_COMMON_INC)/$(HIF_SDIO_NATIVE_INC_DIR)
@@ -2480,6 +2508,7 @@ endif
 
 LINUX_INC :=	-Iinclude
 
+$(warning " SRI 7 HDD_INC = $(HDD_INC) - Kbuild")
 INCS :=		$(HDD_INC) \
 		$(SYNC_INC) \
 		$(DSC_INC) \
@@ -2762,6 +2791,9 @@ ifeq (y,$(findstring y,$(CONFIG_ARCH_MSM) $(CONFIG_ARCH_QCOM)))
 cppflags-y += -DMSM_PLATFORM
 endif
 
+cppflags-$(CONFIG_CNSS_OUT_OF_TREE) += -DCONFIG_CNSS_OUT_OF_TREE
+ccflags-$(CONFIG_CNSS_OUT_OF_TREE) += -I$(WLAN_PLATFORM_INC)
+
 cppflags-$(CONFIG_WLAN_FEATURE_DP_BUS_BANDWIDTH) += -DWLAN_FEATURE_DP_BUS_BANDWIDTH
 cppflags-$(CONFIG_WLAN_FEATURE_PERIODIC_STA_STATS) += -DWLAN_FEATURE_PERIODIC_STA_STATS
 
@@ -2909,7 +2941,8 @@ cppflags-$(PANIC_ON_BUG) += -DPANIC_ON_BUG
 
 cppflags-$(WLAN_WARN_ON_ASSERT) += -DWLAN_WARN_ON_ASSERT
 
-ccflags-$(CONFIG_POWER_MANAGEMENT_OFFLOAD) += -DWLAN_POWER_MANAGEMENT_OFFLOAD
+$(warning "sai in pow k $(CONFIG_POWER_MANAGEMENT_OFFLOAD)")
+cppflags-$(CONFIG_POWER_MANAGEMENT_OFFLOAD) += -DWLAN_POWER_MANAGEMENT_OFFLOAD
 
 cppflags-$(CONFIG_WLAN_LOG_FATAL) += -DWLAN_LOG_FATAL
 cppflags-$(CONFIG_WLAN_LOG_ERROR) += -DWLAN_LOG_ERROR

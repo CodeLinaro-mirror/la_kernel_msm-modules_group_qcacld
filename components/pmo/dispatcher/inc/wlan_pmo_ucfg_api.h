@@ -32,7 +32,6 @@
 #include "wlan_pmo_obj_mgmt_api.h"
 #include "wlan_pmo_pkt_filter_public_struct.h"
 #include "wlan_pmo_hw_filter_public_struct.h"
-
 #ifdef WLAN_POWER_MANAGEMENT_OFFLOAD
 
 /**
@@ -1340,6 +1339,7 @@ ucfg_pmo_cache_ns_offload_req(struct pmo_ns_req *ns_req)
 	return QDF_STATUS_SUCCESS;
 }
 
+static inline
 QDF_STATUS ucfg_pmo_ns_offload_check(struct wlan_objmgr_psoc *psoc,
 				     enum pmo_offload_trigger trigger,
 				     uint8_t vdev_id)

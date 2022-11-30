@@ -2133,6 +2133,16 @@ static void lim_update_he_mcs_12_13(tpAddStaParams add_sta_params,
 		add_sta_params->he_mcs_12_13_map = sta_ds->he_mcs_12_13_map;
 }
 
+#else
+static void lim_update_he_stbc_capable(tpAddStaParams add_sta_params)
+{}
+
+static void lim_update_he_mcs_12_13(tpAddStaParams add_sta_params,
+				    tpDphHashNode sta_ds)
+{}
+#endif
+#ifdef FEATURE_WLAN_TDLS
+#ifdef WLAN_FEATURE_11AX
 static void lim_add_tdls_sta_he_config(tpAddStaParams add_sta_params,
 				       tpDphHashNode sta_ds)
 {
@@ -2148,14 +2158,7 @@ static void lim_add_tdls_sta_6ghz_he_cap(struct mac_context *mac_ctx,
 	lim_update_he_6ghz_band_caps(mac_ctx, &sta_ds->he_6g_band_cap,
 				     add_sta_params);
 }
-
 #else
-static void lim_update_he_stbc_capable(tpAddStaParams add_sta_params)
-{}
-
-static void lim_update_he_mcs_12_13(tpAddStaParams add_sta_params,
-				    tpDphHashNode sta_ds)
-{}
 
 static void lim_add_tdls_sta_he_config(tpAddStaParams add_sta_params,
 				       tpDphHashNode sta_ds)
@@ -2168,7 +2171,7 @@ static void lim_add_tdls_sta_6ghz_he_cap(struct mac_context *mac_ctx,
 {
 }
 #endif
-
+#endif
 /**
  * lim_add_sta()- called to add an STA context at hardware
  * @mac_ctx: pointer to global mac structure

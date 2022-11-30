@@ -86,7 +86,7 @@ QDF_STATUS if_mgr_connect_start(struct wlan_objmgr_vdev *vdev,
 	 */
 	if_mgr_disable_roaming(pdev, vdev, RSO_CONNECT_START);
 
-	wlan_tdls_teardown_links_sync(psoc);
+	//TODO: wlan_tdls_teardown_links_sync(psoc);
 
 	return QDF_STATUS_SUCCESS;
 }

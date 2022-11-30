@@ -18665,10 +18665,90 @@ static int __wlan_hdd_cfg80211_add_key(struct wiphy *wiphy,
 	return errno;
 }
 
+#ifdef CFG80211_KEY_INSTALL_SUPPORT_ON_WDEV
+#ifdef CFG80211_SET_KEY_WITH_SRC_MAC
+static int wlan_hdd_cfg80211_add_key(struct wiphy *wiphy,
+                                     struct wireless_dev *wdev,
+                                     u8 key_index, bool pairwise,
+                                     const u8 *src_addr,
+                                     const u8 *mac_addr,
+                                     struct key_params *params)
+#else
+static int wlan_hdd_cfg80211_add_key(struct wiphy *wiphy,
+                                     struct wireless_dev *wdev,
+                                     u8 key_index, bool pairwise,
+                                     const u8 *mac_addr,
+                                     struct key_params *params)
+#endif
+{
+	int errno = -EINVAL;
+ 	struct osif_vdev_sync *vdev_sync;
+ 	struct hdd_adapter *adapter = qdf_container_of(wdev,
+ 						   struct hdd_adapter,
+ 						   wdev);
+ 
+ 	if (!adapter || wlan_hdd_validate_vdev_id(adapter->vdev_id))
+		return errno;
+ 
+ 	errno = osif_vdev_sync_op_start(adapter->dev, &vdev_sync);
+ 	if (errno)
+ 		return errno;
+
+ 	errno = __wlan_hdd_cfg80211_add_key(wiphy, adapter->dev, key_index,
+ 					    pairwise, mac_addr, params);
+ 
+ 	osif_vdev_sync_op_stop(vdev_sync);
+ 
+ 	return errno;
+}
+#elif defined(CFG80211_SET_KEY_WITH_SRC_MAC)
+static int wlan_hdd_cfg80211_add_key(struct wiphy *wiphy,
+ 				     struct net_device *ndev,
+ 				     u8 key_index, bool pairwise,
+ 				     const u8 *src_addr,
+ 				     const u8 *mac_addr,
+ 				     struct key_params *params)
+{
+	int errno;
+ 	struct osif_vdev_sync *vdev_sync;
+ 
+ 	errno = osif_vdev_sync_op_start(ndev, &vdev_sync);
+	if (errno)
+ 		return errno;
+
+	errno = __wlan_hdd_cfg80211_add_key(wiphy, ndev, key_index, pairwise,
+					    mac_addr, params);
+
+	osif_vdev_sync_op_stop(vdev_sync);
+
+	return errno;
+}
+#elif defined(CFG80211_SINGLE_NETDEV_MULTI_LINK_SUPPORT)
+static int wlan_hdd_cfg80211_add_key(struct wiphy *wiphy,
+				     struct net_device *ndev,
+				     int link_id, u8 key_index, bool pairwise,
+				     const u8 *mac_addr,
+				     struct key_params *params)
+{
+ 	int errno;
+	struct osif_vdev_sync *vdev_sync;
+
+	errno = osif_vdev_sync_op_start(ndev, &vdev_sync);
+	if (errno)
+		return errno;
+
+	errno = __wlan_hdd_cfg80211_add_key(wiphy, ndev, key_index, pairwise,
+					    mac_addr, params);
+
+	osif_vdev_sync_op_stop(vdev_sync);
+
+	return errno;
+}
+#else
 static int wlan_hdd_cfg80211_add_key(struct wiphy *wiphy,
 				     struct net_device *ndev,
 				     u8 key_index, bool pairwise,
-				     const u8 *mac_addr,
+ 				     const u8 *mac_addr,
 				     struct key_params *params)
 {
 	int errno;
@@ -18685,7 +18765,7 @@ static int wlan_hdd_cfg80211_add_key(struct wiphy *wiphy,
 
 	return errno;
 }
-
+#endif
 /*
  * FUNCTION: __wlan_hdd_cfg80211_get_key
  * This function is used to get the key information
@@ -18785,6 +18865,15 @@ static int __wlan_hdd_cfg80211_get_key(struct wiphy *wiphy,
 	return 0;
 }
 
+#ifdef CFG80211_MLO_KEY_OPERATION_SUPPORT
+static int wlan_hdd_cfg80211_get_key(struct wiphy *wiphy,
+                                     struct net_device *ndev,
+                                     int link_id, u8 key_index, bool pairwise,
+                                     const u8 *mac_addr, void *cookie,
+                                     void (*callback)(void *cookie,
+                                                      struct key_params *)
+                                     )
+#else
 static int wlan_hdd_cfg80211_get_key(struct wiphy *wiphy,
 				     struct net_device *ndev,
 				     u8 key_index, bool pairwise,
@@ -18792,6 +18881,7 @@ static int wlan_hdd_cfg80211_get_key(struct wiphy *wiphy,
 				     void (*callback)(void *cookie,
 						      struct key_params *)
 				     )
+#endif
 {
 	int errno;
 	struct osif_vdev_sync *vdev_sync;
@@ -18851,10 +18941,17 @@ static int __wlan_hdd_cfg80211_del_key(struct wiphy *wiphy,
  *
  * Return: 0 for success, error number on failure.
  */
+#ifdef CFG80211_MLO_KEY_OPERATION_SUPPORT
+static int wlan_hdd_cfg80211_del_key(struct wiphy *wiphy,
+                                     struct net_device *dev,
+                                     int link_id, u8 key_index,
+                                     bool pairwise, const u8 *mac_addr)
+#else
 static int wlan_hdd_cfg80211_del_key(struct wiphy *wiphy,
 					struct net_device *dev,
 					u8 key_index,
 					bool pairwise, const u8 *mac_addr)
+#endif
 {
 	int errno;
 	struct osif_vdev_sync *vdev_sync;
@@ -18958,10 +19055,17 @@ out:
 	return ret;
 }
 
+#ifdef CFG80211_MLO_KEY_OPERATION_SUPPORT
+static int wlan_hdd_cfg80211_set_default_key(struct wiphy *wiphy,
+                                             struct net_device *ndev,
+                                             int link_id, u8 key_index,
+                                             bool unicast, bool multicast)
+#else
 static int wlan_hdd_cfg80211_set_default_key(struct wiphy *wiphy,
 					     struct net_device *ndev,
 					     u8 key_index,
 					     bool unicast, bool multicast)
+#endif
 {
 	int errno;
 	struct osif_vdev_sync *vdev_sync;
@@ -18988,9 +19092,15 @@ static int _wlan_hdd_cfg80211_set_default_beacon_key(struct wiphy *wiphy,
 	return 0;
 }
 
+#if defined(CFG80211_SINGLE_NETDEV_MULTI_LINK_SUPPORT)
+static int wlan_hdd_cfg80211_set_default_beacon_key(struct wiphy *wiphy,
+ 						    struct net_device *ndev,
+						    int link_id, u8 key_index)
+#else
 static int wlan_hdd_cfg80211_set_default_beacon_key(struct wiphy *wiphy,
 						    struct net_device *ndev,
 						    u8 key_index)
+#endif
 {
 	int errno;
 	struct osif_vdev_sync *vdev_sync;
@@ -22413,9 +22523,15 @@ static int __wlan_hdd_set_default_mgmt_key(struct wiphy *wiphy,
  *
  * Return: 0 on success, error number on failure
  */
+#ifdef CFG80211_MLO_KEY_OPERATION_SUPPORT
+static int wlan_hdd_set_default_mgmt_key(struct wiphy *wiphy,
+                                         struct net_device *netdev,
+                                         int link_id, u8 key_index)
+#else
 static int wlan_hdd_set_default_mgmt_key(struct wiphy *wiphy,
 					   struct net_device *netdev,
 					   u8 key_index)
+#endif
 {
 	int errno;
 	struct osif_vdev_sync *vdev_sync;
@@ -24205,10 +24321,18 @@ __wlan_hdd_cfg80211_set_ap_channel_width(struct wiphy *wiphy,
  *
  * Return: 0 for success, non-zero for failure
  */
+#ifdef CFG80211_SINGLE_NETDEV_MULTI_LINK_SUPPORT
+static int
+wlan_hdd_cfg80211_set_ap_channel_width(struct wiphy *wiphy,
+				       struct net_device *dev,
+				       unsigned int link_id,
+				       struct cfg80211_chan_def *chandef)
+#else
 static int
 wlan_hdd_cfg80211_set_ap_channel_width(struct wiphy *wiphy,
 				       struct net_device *dev,
 				       struct cfg80211_chan_def *chandef)
+#endif
 {
 	int errno;
 	struct osif_vdev_sync *vdev_sync;
@@ -25467,9 +25591,16 @@ static int __wlan_hdd_cfg80211_get_channel(struct wiphy *wiphy,
  *
  * Return: 0 for success, non zero for failure
  */
+#ifdef CFG80211_SINGLE_NETDEV_MULTI_LINK_SUPPORT
+static int wlan_hdd_cfg80211_get_channel(struct wiphy *wiphy,
+					 struct wireless_dev *wdev,
+					 unsigned int link_id,
+					 struct cfg80211_chan_def *chandef)
+#else
 static int wlan_hdd_cfg80211_get_channel(struct wiphy *wiphy,
 					 struct wireless_dev *wdev,
 					 struct cfg80211_chan_def *chandef)
+#endif
 {
 	int errno;
 	struct osif_vdev_sync *vdev_sync;
@@ -25608,11 +25739,18 @@ configure_fw:
 
 	return errno;
 }
-
+#ifdef CFG80211_SINGLE_NETDEV_MULTI_LINK_SUPPORT
+static int wlan_hdd_cfg80211_set_bitrate_mask(struct wiphy *wiphy,
+ 					      struct net_device *netdev,
+					      unsigned int link_id,
+					      const u8 *peer,
+				              const struct cfg80211_bitrate_mask *mask)
+#else
 static int wlan_hdd_cfg80211_set_bitrate_mask(struct wiphy *wiphy,
 					      struct net_device *netdev,
 					      const u8 *peer,
 				       const struct cfg80211_bitrate_mask *mask)
+#endif
 {
 	int errno;
 	struct osif_vdev_sync *vdev_sync;
