@@ -11,6 +11,8 @@ ifeq ($(BOARD_COMMON_DIR),)
     BOARD_COMMON_DIR := device/qcom/common
 endif
 
+BOARD_OPENSOURCE_DIR ?= vendor/qcom/opensource
+
 ifeq  ($(ENABLE_QCACLD), true)
 # Android makefile for the WLAN Module
 LOCAL_PATH := $(call my-dir)
@@ -33,7 +35,7 @@ ifneq ($(WLAN_CHIPSET),)
 ifneq ($(findstring vendor,$(LOCAL_PATH)),)
 
 ifneq ($(findstring opensource,$(LOCAL_PATH)),)
-	WLAN_BLD_DIR := vendor/qcom/opensource/wlan
+	WLAN_BLD_DIR := $(BOARD_OPENSOURCE_DIR)/wlan
 endif # opensource
 
 # Multi-ko check
