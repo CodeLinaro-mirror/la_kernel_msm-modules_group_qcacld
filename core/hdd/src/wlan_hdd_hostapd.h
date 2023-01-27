@@ -1,5 +1,6 @@
 /*
  * Copyright (c) 2013-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2022 Qualcomm Innovation Center, Inc. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -60,10 +61,25 @@ int hdd_softap_set_channel_change(struct net_device *dev,
 					int target_chan_freq,
 					enum phy_ch_width target_bw,
 					bool forced);
+/**
+ * hdd_stop_sap_set_tx_power() - Function to set tx power
+ * for unsafe chanel if restriction bit mask is set else stop the SAP.
+ *
+ * @psoc: PSOC object information
+ * @vdev_id: vdev id
+ *
+ * This function set tx power/stop the SAP interface
+ *
+ * Return:
+ *
+ */
+void hdd_stop_sap_set_tx_power(struct wlan_objmgr_psoc *psoc,
+			       struct hdd_adapter *adapte);
 
 #ifdef FEATURE_WLAN_MCC_TO_SCC_SWITCH
 /**
  * hdd_sap_restart_with_channel_switch() - SAP channel change with E/CSA
+ * @wlan_objmgr_psoc: psoc common object
  * @ap_adapter: HDD adapter
  * @target_chan_freq: Channel frequency to which switch must happen
  * @target_bw: Bandwidth of the target channel
@@ -73,10 +89,11 @@ int hdd_softap_set_channel_change(struct net_device *dev,
  *
  * Return: None
  */
-void hdd_sap_restart_with_channel_switch(struct hdd_adapter *adapter,
-				uint32_t target_chan_freq,
-				uint32_t target_bw,
-				bool forced);
+void hdd_sap_restart_with_channel_switch(struct wlan_objmgr_psoc *psoc,
+					 struct hdd_adapter *adapter,
+					 uint32_t target_chan_freq,
+					 uint32_t target_bw,
+					 bool forced);
 /**
  * hdd_sap_restart_chan_switch_cb() - Function to restart SAP with
  * a different channel
@@ -109,6 +126,21 @@ void hdd_sap_restart_chan_switch_cb(struct wlan_objmgr_psoc *psoc,
 QDF_STATUS wlan_hdd_get_channel_for_sap_restart(
 				struct wlan_objmgr_psoc *psoc,
 				uint8_t vdev_id, uint32_t *ch_freq);
+
+/**
+ * wlan_get_sap_acs_band() - Get  sap acs band
+ *
+ * @psoc: pointer to psoc
+ * @vdev_id: vdev id
+ * @acs_band: Pointer to acs_band
+ *
+ * This function is used to get sap acs band from sap config
+ *
+ * Return: QDF_STATUS_SUCCESS if successful
+ */
+uint32_t
+wlan_get_sap_acs_band(struct wlan_objmgr_psoc *psoc, uint8_t vdev_id,
+		      uint32_t *acs_band);
 
 /**
  * wlan_get_ap_prefer_conc_ch_params() - Get prefer sap target channel
@@ -250,6 +282,29 @@ void hdd_sap_context_destroy(struct hdd_context *hdd_ctx);
 #ifdef QCA_HT_2040_COEX
 QDF_STATUS hdd_set_sap_ht2040_mode(struct hdd_adapter *adapter,
 				   uint8_t channel_type);
+
+/**
+ * hdd_get_sap_ht2040_mode() - get ht2040 mode
+ * @adapter: pointer to adapter
+ * @channel_type: given channel type
+ *
+ * Return: QDF_STATUS_SUCCESS if successfully
+ */
+QDF_STATUS hdd_get_sap_ht2040_mode(struct hdd_adapter *adapter,
+				   enum eSirMacHTChannelType *channel_type);
+#else
+static inline QDF_STATUS hdd_set_sap_ht2040_mode(struct hdd_adapter *adapter,
+						 uint8_t channel_type)
+{
+	return QDF_STATUS_SUCCESS;
+}
+
+static inline QDF_STATUS hdd_get_sap_ht2040_mode(
+				struct hdd_adapter *adapter,
+				enum eSirMacHTChannelType *channel_type)
+{
+	return QDF_STATUS_E_FAILURE;
+}
 #endif
 
 #ifdef CFG80211_SINGLE_NETDEV_MULTI_LINK_SUPPORT
@@ -257,12 +312,12 @@ QDF_STATUS hdd_set_sap_ht2040_mode(struct hdd_adapter *adapter,
  * wlan_hdd_cfg80211_stop_ap() - stop sap
  * @wiphy: Pointer to wiphy
  * @dev: Pointer to netdev
- * @link_id: Link id for which this stop_ap is received.
+ * @link_id: Link id for which this stop_ap is recevied.
  *
  * Return: zero for success non-zero for failure
  */
 int wlan_hdd_cfg80211_stop_ap(struct wiphy *wiphy, struct net_device *dev,
-                              unsigned int link_id);
+			      unsigned int link_id);
 #else
 int wlan_hdd_cfg80211_stop_ap(struct wiphy *wiphy,
 			      struct net_device *dev);
@@ -358,4 +413,18 @@ void hdd_stop_sap_due_to_invalid_channel(struct work_struct *work);
  * Return: true if any sta is connecting
  */
 bool hdd_is_any_sta_connecting(struct hdd_context *hdd_ctx);
+
+#ifdef WLAN_FEATURE_11BE_MLO
+/**
+ * wlan_hdd_mlo_reset() - reset mlo configuration if start bss fails
+ * @adapter: Pointer to hostapd adapter
+ *
+ * Return: void
+ */
+void wlan_hdd_mlo_reset(struct hdd_adapter *adapter);
+#else
+static inline void wlan_hdd_mlo_reset(struct hdd_adapter *adapter)
+{
+}
+#endif /* end WLAN_FEATURE_11BE_MLO */
 #endif /* end #if !defined(WLAN_HDD_HOSTAPD_H) */

@@ -1,5 +1,6 @@
 /*
  * Copyright (c) 2017-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2021-2022 Qualcomm Innovation Center, Inc. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -1025,7 +1026,7 @@ void lim_add_fils_data_to_auth_frame(struct pe_session *session,
 	 * MDIE to be sent in auth frame during initial
 	 * mobility domain association
 	 */
-	if (session->lim_join_req->is11Rconnection) {
+	if (session->is11Rconnection) {
 		struct bss_description *bss_desc;
 
 		bss_desc = &session->lim_join_req->bssDescription;
@@ -1244,13 +1245,16 @@ free_buf:
  *
  * Return: None
  */
-static QDF_STATUS lim_generate_fils_pmkr1_name(struct pe_session *pe_session)
+static QDF_STATUS lim_generate_fils_pmkr1_name(struct mac_context *mac_ctx,
+					       struct pe_session *pe_session)
 {
 	uint8_t *hash;
 	uint8_t *scatter_list[PMKR1_SCATTER_LIST_ELEM];
 	uint32_t len[PMKR1_SCATTER_LIST_ELEM];
 	uint8_t *buf;
 	uint8_t gp_mgmt_cipher_suite[4];
+	uint32_t ret;
+	tDot11fIERSN dot11f_ie_rsn = {0};
 	struct pe_fils_session *fils_info = pe_session->fils_info;
 
 	if (!fils_info)
@@ -1283,53 +1287,85 @@ static QDF_STATUS lim_generate_fils_pmkr1_name(struct pe_session *pe_session)
 	}
 	qdf_mem_copy(fils_info->pmkr1_name, hash, FILS_PMK_NAME_LEN);
 
-	if (fils_info->rsn_ie_len) {
-		if (fils_info->group_mgmt_cipher_present) {
-			/*
-			 * If 802.11w is enabled, group management cipher
-			 * suite is added at the end of RSN IE after
-			 * PMKID. Since the driver has opaque RSN IE
-			 * saved in fils_session, strip the last 4 bytes
-			 * of the RSN IE to get group mgmt cipher suite.
-			 * Then copy the PMKID followed by the grp mgmt cipher
-			 * suite.
-			 */
-			buf = fils_info->rsn_ie + fils_info->rsn_ie_len - 4;
-			qdf_mem_copy(gp_mgmt_cipher_suite, buf, 4);
-			buf -= 2;
-		} else {
-			buf = fils_info->rsn_ie + fils_info->rsn_ie_len;
-		}
+	qdf_mem_zero(hash, SHA384_DIGEST_SIZE);
+	qdf_mem_free(hash);
 
-		/*
-		 * Add PMKID count as 1. PMKID count field is 2 bytes long.
-		 * Copy the PMKR1-Name in the PMKID list at the end of the
-		 * RSN IE.
-		 */
-		*buf = 1;
-		buf += 2;
-		qdf_mem_copy(buf, fils_info->pmkr1_name, FILS_PMK_NAME_LEN);
-		if (fils_info->group_mgmt_cipher_present) {
-			fils_info->rsn_ie_len += FILS_PMK_NAME_LEN;
-			fils_info->rsn_ie[1] += (FILS_PMK_NAME_LEN);
-		} else {
-			fils_info->rsn_ie_len += (2 + FILS_PMK_NAME_LEN);
-			fils_info->rsn_ie[1] += (2 + FILS_PMK_NAME_LEN);
-		}
-
-		if (fils_info->group_mgmt_cipher_present) {
-			buf += FILS_PMK_NAME_LEN;
-			qdf_mem_copy(buf, gp_mgmt_cipher_suite, 4);
-		}
-	} else {
+	if (!fils_info->rsn_ie_len) {
 		pe_err("FT-FILS: RSN IE not present");
-		qdf_mem_zero(hash, SHA384_DIGEST_SIZE);
-		qdf_mem_free(hash);
 		return QDF_STATUS_E_FAILURE;
 	}
 
-	qdf_mem_zero(hash, SHA384_DIGEST_SIZE);
-	qdf_mem_free(hash);
+	ret = dot11f_unpack_ie_rsn(mac_ctx, fils_info->rsn_ie + 2,
+				   fils_info->rsn_ie_len - 2,
+				   &dot11f_ie_rsn, 0);
+
+	if (!DOT11F_SUCCEEDED(ret)) {
+		pe_err("unpack RSN IE failed, ret: %d", ret);
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	buf = fils_info->rsn_ie + fils_info->rsn_ie_len;
+
+	if (fils_info->group_mgmt_cipher_present) {
+		/*
+		 * If 802.11w is enabled, group management cipher
+		 * suite is added at the end of RSN IE after
+		 * PMKID. Since the driver has opaque RSN IE
+		 * saved in fils_session, strip the last 4 bytes
+		 * of the RSN IE to get group mgmt cipher suite.
+		 * Then copy the PMKID followed by the grp mgmt cipher
+		 * suite.
+		 */
+
+		buf -= 4;
+		fils_info->rsn_ie[1] -= 4; /* strip the grp mgmt cipher len */
+		qdf_mem_copy(gp_mgmt_cipher_suite, buf, 4);
+	}
+
+	if (dot11f_ie_rsn.pmkid_count || fils_info->group_mgmt_cipher_present) {
+		/* Skip past PMKID and PMKID count */
+		buf -= (dot11f_ie_rsn.pmkid_count * PMKID_LEN) + 2;
+		fils_info->rsn_ie[1] -=
+				(dot11f_ie_rsn.pmkid_count * PMKID_LEN) + 2;
+		/* Clear the buffer occupied by PMKID */
+		qdf_mem_zero(buf, (dot11f_ie_rsn.pmkid_count * PMKID_LEN) + 2);
+	}
+
+	/*
+	 * Add PMKID count as 1. PMKID count field is 2 bytes long.
+	 * Copy the PMKR1-Name in the PMKID list at the end of the
+	 * RSN IE.
+	 */
+	*buf = 1; /* RSNIE PMKID Count = 1 */
+	buf += 2; /* RSNIE PMKID count field is 2 bytes */
+	/* PMKID = fils_info->pmkr1_name */
+	qdf_mem_copy(buf, fils_info->pmkr1_name, FILS_PMK_NAME_LEN);
+	buf += FILS_PMK_NAME_LEN;
+	fils_info->rsn_ie[1] += FILS_PMK_NAME_LEN + 2;
+
+	if (fils_info->group_mgmt_cipher_present) {
+		qdf_mem_copy(buf, gp_mgmt_cipher_suite, 4);
+		fils_info->rsn_ie[1] += 4; /* Add the grp mgmt cipher len */
+	}
+
+	fils_info->rsn_ie_len = fils_info->rsn_ie[1] + 2;
+
+	pe_debug("FT-FILS: Final RSN length:%d", fils_info->rsn_ie[1]);
+	qdf_trace_hex_dump(QDF_MODULE_ID_PE, QDF_TRACE_LEVEL_DEBUG,
+			   fils_info->rsn_ie, fils_info->rsn_ie_len);
+
+	if (pe_session->lim_join_req) {
+		qdf_mem_zero(pe_session->lim_join_req->rsnIE.rsnIEdata,
+			     WLAN_MAX_IE_LEN + 2);
+		pe_session->lim_join_req->rsnIE.length =
+						fils_info->rsn_ie[1] + 2;
+		qdf_mem_copy(pe_session->lim_join_req->rsnIE.rsnIEdata,
+			     fils_info->rsn_ie,
+			     pe_session->lim_join_req->rsnIE.length);
+	} else {
+		pe_debug("FT-FILS: Join req is NULL");
+	}
+
 	return QDF_STATUS_SUCCESS;
 }
 
@@ -1399,7 +1435,7 @@ bool lim_process_fils_auth_frame2(struct mac_context *mac_ctx,
 		if (QDF_IS_STATUS_ERROR(status))
 			return false;
 
-		status = lim_generate_fils_pmkr1_name(pe_session);
+		status = lim_generate_fils_pmkr1_name(mac_ctx, pe_session);
 		if (QDF_IS_STATUS_ERROR(status))
 			return false;
 	}
@@ -1408,22 +1444,52 @@ bool lim_process_fils_auth_frame2(struct mac_context *mac_ctx,
 	return true;
 }
 
+static enum eAniAuthType lim_get_auth_type(uint8_t auth_type)
+{
+	switch (auth_type) {
+	case FILS_SK_WITHOUT_PFS:
+		return SIR_FILS_SK_WITHOUT_PFS;
+	case FILS_SK_WITH_PFS:
+		return SIR_FILS_SK_WITH_PFS;
+	case FILS_PK_AUTH:
+		return SIR_FILS_PK_AUTH;
+	default:
+		return eSIR_DONOT_USE_AUTH_TYPE;
+	}
+}
+
+static uint8_t lim_get_akm_type(struct wlan_objmgr_vdev *vdev)
+{
+	int32_t akm;
+
+	akm = wlan_crypto_get_param(vdev, WLAN_CRYPTO_PARAM_KEY_MGMT);
+
+	if (QDF_HAS_PARAM(akm, WLAN_CRYPTO_KEY_MGMT_FT_FILS_SHA384))
+		return eCSR_AUTH_TYPE_FT_FILS_SHA384;
+	else if (QDF_HAS_PARAM(akm, WLAN_CRYPTO_KEY_MGMT_FT_FILS_SHA256))
+		return eCSR_AUTH_TYPE_FT_FILS_SHA256;
+	else if (QDF_HAS_PARAM(akm, WLAN_CRYPTO_KEY_MGMT_FILS_SHA384))
+		return eCSR_AUTH_TYPE_FILS_SHA384;
+	else
+		return eCSR_AUTH_TYPE_FILS_SHA256;
+}
+
 void lim_update_fils_config(struct mac_context *mac_ctx,
 			    struct pe_session *session,
-			    struct join_req *sme_join_req)
+			    struct cm_vdev_join_req *join_req)
 {
 	struct pe_fils_session *pe_fils_info;
 	struct wlan_fils_connection_info *fils_info = NULL;
 	tDot11fIERSN dot11f_ie_rsn = {0};
 	uint32_t ret;
+	struct mlme_legacy_priv *mlme_priv;
 
-	fils_info = wlan_cm_get_fils_connection_info(mac_ctx->psoc,
-						     session->vdev_id);
-	if (!fils_info) {
-		pe_debug("FILS: CM Fils info is NULL");
+	mlme_priv = wlan_vdev_mlme_get_ext_hdl(session->vdev);
+	if (!mlme_priv)
 		return;
-	}
-
+	fils_info = mlme_priv->connect_info.fils_con_info;
+	if (!fils_info)
+		return;
 	pe_fils_info = session->fils_info;
 	if (!pe_fils_info)
 		return;
@@ -1434,8 +1500,8 @@ void lim_update_fils_config(struct mac_context *mac_ctx,
 	pe_fils_info->is_fils_connection = fils_info->is_fils_connection;
 	pe_fils_info->keyname_nai_length = fils_info->key_nai_length;
 	pe_fils_info->fils_rrk_len = fils_info->r_rk_length;
-	pe_fils_info->akm = fils_info->akm_type;
-	pe_fils_info->auth = fils_info->auth_type;
+	pe_fils_info->akm = lim_get_akm_type(session->vdev);
+	pe_fils_info->auth = lim_get_auth_type(fils_info->auth_type);
 	pe_fils_info->sequence_number = fils_info->erp_sequence_number;
 
 	if (fils_info->key_nai_length > FILS_MAX_KEYNAME_NAI_LENGTH) {
@@ -1472,11 +1538,11 @@ void lim_update_fils_config(struct mac_context *mac_ctx,
 
 	qdf_mem_copy(pe_fils_info->fils_pmkid, fils_info->pmkid,
 		     PMKID_LEN);
-
-	pe_fils_info->rsn_ie_len = sme_join_req->rsnIE.length;
+	pe_fils_info->rsn_ie_len = session->lim_join_req->rsnIE.length;
 	qdf_mem_copy(pe_fils_info->rsn_ie,
-		     sme_join_req->rsnIE.rsnIEdata,
-		     sme_join_req->rsnIE.length);
+		     session->lim_join_req->rsnIE.rsnIEdata,
+		     session->lim_join_req->rsnIE.length);
+
 	/*
 	 * When AP is MFP capable and STA is also MFP capable,
 	 * the supplicant fills the RSN IE with PMKID count as 0
@@ -1510,13 +1576,13 @@ void lim_update_fils_config(struct mac_context *mac_ctx,
 			     fils_info->pmk_len);
 	}
 
-	pe_debug("FILS: fils=%d nai-len=%d rrk_len=%d akm=%d auth=%d pmk_len=%d",
+	pe_debug("FILS: fils=%d nai-len=%d rrk_len=%d akm=%d auth=%d pmk_len=%d rsn_len:%d",
 		 fils_info->is_fils_connection,
 		 fils_info->key_nai_length,
 		 fils_info->r_rk_length,
 		 fils_info->akm_type,
 		 fils_info->auth_type,
-		 fils_info->pmk_len);
+		 fils_info->pmk_len, pe_fils_info->rsn_ie_len);
 }
 
 #define EXTENDED_IE_HEADER_LEN 3
@@ -1576,60 +1642,58 @@ QDF_STATUS lim_create_fils_auth_data(struct mac_context *mac_ctx,
 
 void populate_fils_connect_params(struct mac_context *mac_ctx,
 				  struct pe_session *session,
-				  struct join_rsp *sme_join_rsp)
+				  struct wlan_cm_connect_resp *connect_rsp)
 {
-	struct fils_join_rsp_params *fils_join_rsp;
 	struct pe_fils_session *fils_info = session->fils_info;
+	struct fils_connect_rsp_params *fils_ie;
 
 	if (!lim_is_fils_connection(session))
 		return;
 
 	if (!fils_info->fils_pmk_len ||
-			!fils_info->tk_len || !fils_info->gtk_len ||
-			!fils_info->fils_pmk || !fils_info->kek_len) {
+	    !fils_info->tk_len || !fils_info->gtk_len ||
+	    !fils_info->fils_pmk || !fils_info->kek_len) {
 		pe_err("Invalid FILS info pmk len %d kek len %d tk len %d gtk len %d",
-			fils_info->fils_pmk_len,
-			fils_info->kek_len,
-			fils_info->tk_len,
-			fils_info->gtk_len);
+		       fils_info->fils_pmk_len, fils_info->kek_len,
+		       fils_info->tk_len, fils_info->gtk_len);
 		return;
 	}
 
-	sme_join_rsp->fils_join_rsp = qdf_mem_malloc(sizeof(*fils_join_rsp));
-	if (!sme_join_rsp->fils_join_rsp) {
+	connect_rsp->connect_ies.fils_ie = qdf_mem_malloc(sizeof(*fils_ie));
+	if (!connect_rsp->connect_ies.fils_ie) {
 		pe_delete_fils_info(session);
 		return;
 	}
 
-	fils_join_rsp = sme_join_rsp->fils_join_rsp;
-	fils_join_rsp->fils_pmk = qdf_mem_malloc(fils_info->fils_pmk_len);
-	if (!fils_join_rsp->fils_pmk) {
-		qdf_mem_free(fils_join_rsp);
+	fils_ie = connect_rsp->connect_ies.fils_ie;
+	fils_ie->fils_pmk = qdf_mem_malloc(fils_info->fils_pmk_len);
+	if (!fils_ie->fils_pmk) {
+		qdf_mem_free(fils_ie);
+		connect_rsp->connect_ies.fils_ie = NULL;
 		pe_delete_fils_info(session);
 		return;
 	}
+	fils_ie->fils_seq_num = fils_info->sequence_number;
+	fils_ie->fils_pmk_len = fils_info->fils_pmk_len;
+	qdf_mem_copy(fils_ie->fils_pmk, fils_info->fils_pmk,
+		     fils_info->fils_pmk_len);
 
-	fils_join_rsp->fils_pmk_len = fils_info->fils_pmk_len;
-	qdf_mem_copy(fils_join_rsp->fils_pmk, fils_info->fils_pmk,
-			fils_info->fils_pmk_len);
+	qdf_mem_copy(fils_ie->fils_pmkid, fils_info->fils_pmkid, PMKID_LEN);
 
-	qdf_mem_copy(fils_join_rsp->fils_pmkid, fils_info->fils_pmkid,
-			PMKID_LEN);
+	fils_ie->kek_len = fils_info->kek_len;
+	qdf_mem_copy(fils_ie->kek, fils_info->kek, fils_info->kek_len);
 
-	fils_join_rsp->kek_len = fils_info->kek_len;
-	qdf_mem_copy(fils_join_rsp->kek, fils_info->kek, fils_info->kek_len);
+	fils_ie->tk_len = fils_info->tk_len;
+	qdf_mem_copy(fils_ie->tk, fils_info->tk, fils_info->tk_len);
 
-	fils_join_rsp->tk_len = fils_info->tk_len;
-	qdf_mem_copy(fils_join_rsp->tk, fils_info->tk, fils_info->tk_len);
-
-	fils_join_rsp->gtk_len = fils_info->gtk_len;
-	qdf_mem_copy(fils_join_rsp->gtk, fils_info->gtk, fils_info->gtk_len);
+	fils_ie->gtk_len = fils_info->gtk_len;
+	qdf_mem_copy(fils_ie->gtk, fils_info->gtk, fils_info->gtk_len);
 
 	cds_copy_hlp_info(&fils_info->dst_mac, &fils_info->src_mac,
 			  fils_info->hlp_data_len, fils_info->hlp_data,
-			  &fils_join_rsp->dst_mac, &fils_join_rsp->src_mac,
-			  &fils_join_rsp->hlp_data_len,
-			  fils_join_rsp->hlp_data);
+			  &fils_ie->dst_mac, &fils_ie->src_mac,
+			  &fils_ie->hlp_data_len,
+			  fils_ie->hlp_data);
 
 	pe_debug("FILS connect params copied lim");
 }
@@ -1802,8 +1866,10 @@ bool lim_verify_fils_params_assoc_rsp(struct mac_context *mac_ctx,
 	}
 
 	fils_key_auth = qdf_mem_malloc(sizeof(*fils_key_auth));
-	if (!fils_key_auth)
+	if (!fils_key_auth) {
+		pe_err("malloc failed for fils_key_auth");
 		goto verify_fils_params_fails;
+	}
 
 	*fils_key_auth = assoc_rsp->fils_key_auth;
 

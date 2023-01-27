@@ -1,5 +1,6 @@
 /*
  * Copyright (c) 2017-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2022 Qualcomm Innovation Center, Inc. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -50,7 +51,7 @@ struct wlan_objmgr_vdev;
 #define NAN_PSEUDO_VDEV_ID CFG_TGT_NUM_VDEV
 
 #define NAN_SER_CMD_TIMEOUT 4000
-
+#define NDP_SERVICE_ID_LEN 6
 /**
  * enum nan_discovery_msg_type - NAN msg type
  * @NAN_GENERIC_REQ: Type for all the NAN requests other than enable/disable
@@ -610,12 +611,14 @@ struct nan_disable_req {
  * @psoc: Pointer to the psoc object
  * @social_chan_2g_freq: Social channel in 2G band for the NAN Discovery
  * @social_chan_5g_freq: Social channel in 5G band for the NAN Discovery
+ * @pdev: Pointer to the pdev object
  * @params: NAN request structure containing message for the target
  */
 struct nan_enable_req {
 	struct wlan_objmgr_psoc *psoc;
 	uint32_t social_chan_2g_freq;
 	uint32_t social_chan_5g_freq;
+	struct wlan_objmgr_pdev *pdev;
 	/* Variable length, do not add anything after this */
 	struct nan_msg_params params;
 };
@@ -710,6 +713,8 @@ struct nan_datapath_confirm_event {
  * @scid: security context identifier
  * @is_ipv6_addr_present: indicates if following ipv6 address is valid
  * @ipv6_addr: ipv6 address address used by ndp
+ * @is_service_id_present: indicates if service id is present
+ * @service_id: NDP service id
  */
 struct nan_datapath_indication_event {
 	struct wlan_objmgr_vdev *vdev;
@@ -725,6 +730,8 @@ struct nan_datapath_indication_event {
 	struct nan_datapath_scid scid;
 	bool is_ipv6_addr_present;
 	uint8_t ipv6_addr[QDF_IPV6_ADDR_SIZE];
+	bool is_service_id_present;
+	uint8_t service_id[NDP_SERVICE_ID_LEN];
 };
 
 /**
@@ -777,6 +784,7 @@ struct nan_datapath_host_event {
  * request processing is complete
  * @ndi_open: HDD callback for creating the NAN Datapath Interface
  * @ndi_start: HDD callback for starting the NAN Datapath Interface
+ * @ndi_set_mode: HDD callback for setting the adapter mode to NDI
  * @ndi_close: HDD callback for closing the NAN Datapath Interface
  * @ndi_delete: HDD callback for deleting the NAN Datapath Interface
  * @drv_ndi_create_rsp_handler: HDD callback for handling NDI interface creation
@@ -796,8 +804,9 @@ struct nan_callbacks {
 					struct wlan_objmgr_vdev *vdev,
 					uint32_t type, void *msg);
 	void (*ucfg_nan_request_process_cb)(void *cookie);
-	int (*ndi_open)(char *iface_name);
+	int (*ndi_open)(const char *iface_name, bool is_add_virtual_iface);
 	int (*ndi_start)(char *iface_name, uint16_t);
+	int (*ndi_set_mode)(const char *iface_name);
 	void (*ndi_close)(uint8_t);
 	int (*ndi_delete)(uint8_t, char *iface_name, uint16_t transaction_id);
 	void (*drv_ndi_create_rsp_handler)
@@ -848,6 +857,7 @@ struct wlan_nan_rx_ops {
  * @sta_nan_ndi_ndi_allowed: 4 port concurrency of STA+NAN+NDI+NDI is supported
  * @ndi_txbf_supported: Target supports NAN Datapath with TX beamforming
  * by Fw or not.
+ * @mlo_sta_nan_ndi_allowed: MLO STA + NAN + NDI concurrency is supported
  */
 struct nan_tgt_caps {
 	uint32_t nan_conc_control:1;
@@ -858,6 +868,9 @@ struct nan_tgt_caps {
 	uint32_t nan_vdev_allowed:1;
 	uint32_t sta_nan_ndi_ndi_allowed:1;
 	uint32_t ndi_txbf_supported:1;
+#ifdef WLAN_FEATURE_11BE_MLO
+	uint32_t mlo_sta_nan_ndi_allowed:1;
+#endif
 };
 
 #endif

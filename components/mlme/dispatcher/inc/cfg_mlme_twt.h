@@ -1,5 +1,6 @@
 /*
- * Copyright (c) 2011-2018, 2020 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2011-2018, 2020-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2022 Qualcomm Innovation Center, Inc. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -22,7 +23,7 @@
 
 #ifndef __CFG_MLME_TWT_H
 #define __CFG_MLME_TWT_H
-
+#if defined(WLAN_SUPPORT_TWT) && !defined(WLAN_TWT_CONV_SUPPORTED)
 /*
  * <ini>
  * twt_requestor - twt requestor.
@@ -49,7 +50,7 @@
  * twt_responder - twt responder.
  * @Min: 0
  * @Max: 1
- * @Default: 1
+ * @Default: 0
  *
  * This cfg is used to store twt responder config.
  *
@@ -63,7 +64,7 @@
  */
 #define CFG_TWT_RESPONDER CFG_INI_BOOL( \
 		"twt_responder", \
-		1, \
+		false, \
 		"TWT responder")
 
 /*
@@ -194,4 +195,5 @@
 	CFG(CFG_TWT_CONGESTION_TIMEOUT) \
 	CFG(CFG_BCAST_TWT_REQ_RESP) \
 	CFG(CFG_ENABLE_TWT_24GHZ)
+#endif
 #endif /* __CFG_MLME_TWT_H */

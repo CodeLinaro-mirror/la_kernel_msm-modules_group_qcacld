@@ -1,6 +1,6 @@
 /*
- * Copyright (c) 2013-2020 The Linux Foundation. All rights reserved.
- * Copyright (c) 2022 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) 2013-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2021-2022 Qualcomm Innovation Center, Inc. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -59,6 +59,7 @@
 #include "wlan_mlme_ucfg_api.h"
 #include "cfg_ucfg_api.h"
 #include "wlan_hdd_object_manager.h"
+#include "wlan_hdd_cm_api.h"
 
 #define HDD_WMM_UP_TO_AC_MAP_SIZE 8
 #define DSCP(x)	x
@@ -140,13 +141,21 @@ config_tspec_policy[QCA_WLAN_VENDOR_ATTR_CONFIG_TSPEC_MAX + 1] = {
 #ifdef QCA_LL_TX_FLOW_CONTROL_V2
 void wlan_hdd_process_peer_unauthorised_pause(struct hdd_adapter *adapter)
 {
-	/* Enable HI_PRIO queue */
-	netif_stop_subqueue(adapter->dev, HDD_LINUX_AC_VO);
-	netif_stop_subqueue(adapter->dev, HDD_LINUX_AC_VI);
-	netif_stop_subqueue(adapter->dev, HDD_LINUX_AC_BE);
-	netif_stop_subqueue(adapter->dev, HDD_LINUX_AC_BK);
-	netif_wake_subqueue(adapter->dev, HDD_LINUX_AC_HI_PRIO);
+	uint8_t i;
 
+	netif_wake_subqueue(adapter->dev,
+			    HDD_LINUX_AC_HI_PRIO * TX_QUEUES_PER_AC);
+
+	for (i = 0; i < TX_QUEUES_PER_AC; i++) {
+		netif_stop_subqueue(adapter->dev,
+				    TX_GET_QUEUE_IDX(HDD_LINUX_AC_VO, i));
+		netif_stop_subqueue(adapter->dev,
+				    TX_GET_QUEUE_IDX(HDD_LINUX_AC_VI, i));
+		netif_stop_subqueue(adapter->dev,
+				    TX_GET_QUEUE_IDX(HDD_LINUX_AC_BE, i));
+		netif_stop_subqueue(adapter->dev,
+				    TX_GET_QUEUE_IDX(HDD_LINUX_AC_BK, i));
+	}
 }
 #else
 void wlan_hdd_process_peer_unauthorised_pause(struct hdd_adapter *adapter)
@@ -382,6 +391,7 @@ static void hdd_wmm_inactivity_timer_cb(void *user_data)
 	QDF_STATUS qdf_status;
 	uint32_t traffic_count = 0;
 	sme_ac_enum_type ac_type;
+	uint8_t cpu;
 
 	if (!qos_context) {
 		hdd_err("invalid user data");
@@ -399,9 +409,9 @@ static void hdd_wmm_inactivity_timer_cb(void *user_data)
 	ac = &adapter->hdd_wmm_status.ac_status[ac_type];
 
 	/* Get the Tx stats for this AC. */
-	traffic_count =
-		adapter->hdd_stats.tx_rx_stats.tx_classified_ac[qos_context->
-								    ac_type];
+	for (cpu = 0; cpu < NUM_CPUS; cpu++)
+		traffic_count += adapter->hdd_stats.tx_rx_stats.per_cpu[cpu].
+					 tx_classified_ac[qos_context->ac_type];
 
 	hdd_warn("WMM inactivity check for AC=%d, count=%u, last=%u",
 		 ac_type, traffic_count, ac->last_traffic_count);
@@ -450,6 +460,7 @@ hdd_wmm_enable_inactivity_timer(struct hdd_wmm_qos_context *qos_context,
 	struct hdd_adapter *adapter = qos_context->adapter;
 	sme_ac_enum_type ac_type = qos_context->ac_type;
 	struct hdd_wmm_ac_status *ac;
+	uint8_t cpu;
 
 	adapter = qos_context->adapter;
 	ac = &adapter->hdd_wmm_status.ac_status[ac_type];
@@ -476,10 +487,13 @@ hdd_wmm_enable_inactivity_timer(struct hdd_wmm_qos_context *qos_context,
 		return qdf_status;
 	}
 	ac->inactivity_time = inactivity_time;
+
+	ac->last_traffic_count = 0;
 	/* Initialize the current tx traffic count on this AC */
-	ac->last_traffic_count =
-		adapter->hdd_stats.tx_rx_stats.tx_classified_ac[qos_context->
-								    ac_type];
+	for (cpu = 0; cpu < NUM_CPUS; cpu++)
+		ac->last_traffic_count +=
+			adapter->hdd_stats.tx_rx_stats.per_cpu[cpu].
+					 tx_classified_ac[qos_context->ac_type];
 	qos_context->is_inactivity_timer_running = true;
 	return qdf_status;
 }
@@ -1526,12 +1540,12 @@ QDF_STATUS hdd_send_dscp_up_map_to_fw(struct hdd_adapter *adapter)
 	struct wlan_objmgr_vdev *vdev;
 	int ret;
 
-	vdev = hdd_objmgr_get_vdev(adapter);
+	vdev = hdd_objmgr_get_vdev_by_user(adapter, WLAN_FWOL_NB_ID);
 
 	if (vdev) {
 		/* Send DSCP to TID map table to FW */
 		ret = os_if_fwol_send_dscp_up_map_to_fw(vdev, dscp_to_up_map);
-		hdd_objmgr_put_vdev(vdev);
+		hdd_objmgr_put_vdev_by_user(vdev, WLAN_FWOL_NB_ID);
 		if (ret && ret != -EOPNOTSUPP)
 			return QDF_STATUS_E_FAILURE;
 	}
@@ -1922,6 +1936,69 @@ void hdd_wmm_classify_pkt(struct hdd_adapter *adapter,
 #endif /* HDD_WMM_DEBUG */
 }
 
+#ifdef TX_MULTIQ_PER_AC
+/**
+ * hdd_get_tx_queue_for_ac() - Get the netdev tx queue index
+ *  based on access category
+ * @adapter: adapter upon which the packet is being transmitted
+ * @skb: pointer to network buffer
+ * @ac: access category
+ *
+ * Return: tx queue index
+ */
+static
+uint16_t hdd_get_tx_queue_for_ac(struct hdd_adapter *adapter,
+				 struct sk_buff *skb, uint16_t ac)
+{
+	struct sock *sk = skb->sk;
+	int new_index;
+	int cpu = qdf_get_smp_processor_id();
+	struct hdd_tx_rx_stats *stats = &adapter->hdd_stats.tx_rx_stats;
+
+	if (qdf_unlikely(ac == HDD_LINUX_AC_HI_PRIO))
+		return TX_GET_QUEUE_IDX(HDD_LINUX_AC_HI_PRIO, 0);
+
+	if (!sk) {
+		/*
+		 * Neither valid socket nor skb_hash so default to the
+		 * first queue for the access category.
+		 */
+		if (qdf_unlikely(!skb->sw_hash && !skb->l4_hash)) {
+			++stats->per_cpu[cpu].inv_sk_and_skb_hash;
+
+			return TX_GET_QUEUE_IDX(ac, 0);
+		}
+		++stats->per_cpu[cpu].qselect_existing_skb_hash;
+
+		return TX_GET_QUEUE_IDX(ac,
+					reciprocal_scale(skb->hash,
+							 TX_QUEUES_PER_AC));
+	}
+
+	if (sk->sk_tx_queue_mapping != NO_QUEUE_MAPPING &&
+	    sk->sk_tx_queue_mapping < NUM_TX_QUEUES) {
+		++stats->per_cpu[cpu].qselect_sk_tx_map;
+		return sk->sk_tx_queue_mapping;
+	}
+
+	++stats->per_cpu[cpu].qselect_skb_hash_calc;
+	new_index = TX_GET_QUEUE_IDX(ac,
+				     reciprocal_scale(skb_get_hash(skb),
+						      TX_QUEUES_PER_AC));
+
+	if (sk_fullsock(sk) && rcu_access_pointer(sk->sk_dst_cache))
+		sk_tx_queue_set(sk, new_index);
+
+	return new_index;
+}
+#else
+static inline
+uint16_t hdd_get_tx_queue_for_ac(struct hdd_adapter *adapter,
+				 struct sk_buff *skb, uint16_t ac) {
+	return ac;
+}
+#endif
+
 /**
  * __hdd_get_queue_index() - get queue index
  * @up: user priority
@@ -1960,6 +2037,45 @@ uint16_t hdd_get_queue_index(uint16_t up, bool is_eapol)
 }
 #endif
 
+static uint16_t __hdd_wmm_select_queue(struct net_device *dev,
+				       struct sk_buff *skb)
+{
+	enum sme_qos_wmmuptype up = SME_QOS_WMM_UP_BE;
+	uint16_t index;
+	struct hdd_adapter *adapter = WLAN_HDD_GET_PRIV_PTR(dev);
+	bool is_crtical = false;
+	struct hdd_context *hdd_ctx = WLAN_HDD_GET_CTX(adapter);
+	enum qdf_proto_subtype proto_subtype;
+
+	if (qdf_unlikely(!hdd_ctx || cds_is_driver_transitioning())) {
+		hdd_debug_rl("driver is transitioning! Using default(BE) queue.");
+		skb->priority = SME_QOS_WMM_UP_BE;
+		return TX_GET_QUEUE_IDX(HDD_LINUX_AC_BE, 0);
+	}
+
+	/* Get the user priority from IP header */
+	hdd_wmm_classify_pkt(adapter, skb, &up, &is_crtical);
+
+	if (qdf_nbuf_is_ipv4_arp_pkt(skb)) {
+		is_crtical = true;
+	} else if (qdf_nbuf_is_icmpv6_pkt(skb)) {
+		proto_subtype = qdf_nbuf_get_icmpv6_subtype(skb);
+		switch (proto_subtype) {
+		case QDF_PROTO_ICMPV6_NA:
+		case QDF_PROTO_ICMPV6_NS:
+			is_crtical = true;
+			break;
+		default:
+			break;
+		}
+	}
+
+	skb->priority = up;
+	index = hdd_get_queue_index(skb->priority, is_crtical);
+
+	return hdd_get_tx_queue_for_ac(adapter, skb, index);
+}
+
 /**
  * hdd_wmm_select_queue() - Function which will classify the packet
  *       according to linux qdisc expectation.
@@ -1972,44 +2088,12 @@ uint16_t hdd_get_queue_index(uint16_t up, bool is_eapol)
 static uint16_t hdd_wmm_select_queue(struct net_device *dev,
 				     struct sk_buff *skb)
 {
-	enum sme_qos_wmmuptype up = SME_QOS_WMM_UP_BE;
-	uint16_t index;
-	struct hdd_adapter *adapter = WLAN_HDD_GET_PRIV_PTR(dev);
-	bool is_crtical = false;
-	struct hdd_context *hdd_ctx = WLAN_HDD_GET_CTX(adapter);
-	int status;
-	enum qdf_proto_subtype proto_subtype;
+	uint16_t q_index;
 
-	status = wlan_hdd_validate_context(hdd_ctx);
-	if (status != 0) {
-		skb->priority = SME_QOS_WMM_UP_BE;
-		return HDD_LINUX_AC_BE;
-	}
-
-	/* Get the user priority from IP header */
-	hdd_wmm_classify_pkt(adapter, skb, &up, &is_crtical);
-	spin_lock_bh(&adapter->pause_map_lock);
-	if ((adapter->pause_map & (1 <<  WLAN_DATA_FLOW_CONTROL)) &&
-	   !(adapter->pause_map & (1 <<  WLAN_DATA_FLOW_CONTROL_PRIORITY))) {
-		if (qdf_nbuf_is_ipv4_arp_pkt(skb))
-			is_crtical = true;
-		else if (qdf_nbuf_is_icmpv6_pkt(skb)) {
-			proto_subtype = qdf_nbuf_get_icmpv6_subtype(skb);
-			switch (proto_subtype) {
-			case QDF_PROTO_ICMPV6_NA:
-			case QDF_PROTO_ICMPV6_NS:
-				is_crtical = true;
-				break;
-			default:
-				break;
-			}
-		}
-	}
-	spin_unlock_bh(&adapter->pause_map_lock);
-	skb->priority = up;
-	index = hdd_get_queue_index(skb->priority, is_crtical);
-
-	return index;
+	hdd_dp_ssr_protect();
+	q_index = __hdd_wmm_select_queue(dev, skb);
+	hdd_dp_ssr_unprotect();
+	return q_index;
 }
 
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 4, 0))
@@ -2101,19 +2185,18 @@ QDF_STATUS hdd_wmm_acquire_access(struct hdd_adapter *adapter,
 {
 	struct hdd_wmm_qos_context *qos_context;
 	struct hdd_context *hdd_ctx;
-	bool enable;
-	QDF_STATUS status = QDF_STATUS_SUCCESS;
+	/* The ini ImplicitQosIsEnabled is deprecated. By default, the ini
+	 * value is disabled. So, setting the variable is_implicit_qos_enabled
+	 * value to false.
+	 */
+	bool is_implicit_qos_enabled = false;
 
 	hdd_ctx = WLAN_HDD_GET_CTX(adapter);
 
 	QDF_TRACE(QDF_MODULE_ID_HDD_DATA, QDF_TRACE_LEVEL_DEBUG,
 		  "%s: Entered for AC %d", __func__, ac_type);
 
-	status = ucfg_mlme_get_implicit_qos_is_enabled(hdd_ctx->psoc, &enable);
-		if (!QDF_IS_STATUS_SUCCESS(status)) {
-			hdd_err("Get implicit_qos_is_enabled failed");
-		}
-	if (!hdd_wmm_is_active(adapter) || !(enable) ||
+	if (!hdd_wmm_is_active(adapter) || !(is_implicit_qos_enabled) ||
 	    !adapter->hdd_wmm_status.ac_status[ac_type].is_access_required) {
 		/* either we don't want QoS or the AP doesn't support
 		 * QoS or we don't want to do implicit QoS
@@ -2205,21 +2288,9 @@ QDF_STATUS hdd_wmm_acquire_access(struct hdd_adapter *adapter,
 	return QDF_STATUS_SUCCESS;
 }
 
-/**
- * hdd_wmm_assoc() - Function which will handle the housekeeping
- * required by WMM when association takes place
- *
- * @adapter: [in]  pointer to adapter context
- * @roam_info: [in]  pointer to roam information
- * @bss_type: [in]  type of BSS
- *
- * Return: QDF_STATUS enumeration
- */
 QDF_STATUS hdd_wmm_assoc(struct hdd_adapter *adapter,
-			 struct csr_roam_info *roam_info,
-			 eCsrRoamBssType bss_type)
+			 bool is_reassoc, uint8_t uapsd_mask)
 {
-	uint8_t uapsd_mask;
 	QDF_STATUS status;
 	uint32_t srv_value = 0;
 	uint32_t sus_value = 0;
@@ -2232,7 +2303,7 @@ QDF_STATUS hdd_wmm_assoc(struct hdd_adapter *adapter,
 
 	hdd_enter();
 
-	if (roam_info->fReassocReq) {
+	if (is_reassoc) {
 		/* when we reassociate we should continue to use
 		 * whatever parameters were previously established.
 		 * if we are reassociating due to a U-APSD change for
@@ -2246,9 +2317,6 @@ QDF_STATUS hdd_wmm_assoc(struct hdd_adapter *adapter,
 
 		return QDF_STATUS_SUCCESS;
 	}
-	/* get the negotiated UAPSD Mask */
-	uapsd_mask =
-		roam_info->u.pConnectedProfile->modifyProfileFields.uapsd_mask;
 
 	hdd_debug("U-APSD mask is 0x%02x", (int)uapsd_mask);
 
@@ -2359,13 +2427,6 @@ QDF_STATUS hdd_wmm_assoc(struct hdd_adapter *adapter,
 	return QDF_STATUS_SUCCESS;
 }
 
-static const uint8_t acm_mask_bit[WLAN_MAX_AC] = {
-	0x4,                    /* SME_AC_BK */
-	0x8,                    /* SME_AC_BE */
-	0x2,                    /* SME_AC_VI */
-	0x1                     /* SME_AC_VO */
-};
-
 /**
  * hdd_wmm_connect() - Function which will handle the housekeeping
  * required by WMM when a connection is established
@@ -2381,68 +2442,21 @@ QDF_STATUS hdd_wmm_connect(struct hdd_adapter *adapter,
 			   eCsrRoamBssType bss_type)
 {
 	int ac;
-	bool qap;
-	bool qos_connection;
-	uint8_t acm_mask;
-	mac_handle_t mac_handle;
-
-	if ((eCSR_BSS_TYPE_INFRASTRUCTURE == bss_type) &&
-	    roam_info && roam_info->u.pConnectedProfile) {
-		qap = roam_info->u.pConnectedProfile->qap;
-		qos_connection = roam_info->u.pConnectedProfile->qosConnection;
-		acm_mask = roam_info->u.pConnectedProfile->acm_mask;
-	} else {
-		qap = true;
-		qos_connection = true;
-		acm_mask = 0x0;
-	}
+	bool qap = true;
+	bool qos_connection = true;
+	uint8_t acm_mask = 0x0;
 
 	hdd_debug("qap is %d, qos_connection is %d, acm_mask is 0x%x",
 		 qap, qos_connection, acm_mask);
 
 	adapter->hdd_wmm_status.qap = qap;
 	adapter->hdd_wmm_status.qos_connection = qos_connection;
-	mac_handle = hdd_adapter_get_mac_handle(adapter);
 
 	for (ac = 0; ac < WLAN_MAX_AC; ac++) {
-		if (qap && qos_connection && (acm_mask & acm_mask_bit[ac])) {
-			hdd_debug("ac %d on", ac);
-
-			/* admission is required */
-			adapter->hdd_wmm_status.ac_status[ac].
-			is_access_required = true;
-			adapter->hdd_wmm_status.ac_status[ac].
-			is_access_allowed = false;
-			adapter->hdd_wmm_status.ac_status[ac].
-			was_access_granted = false;
-			/* after reassoc if we have valid tspec, allow access */
-			if (adapter->hdd_wmm_status.ac_status[ac].
-			    is_tspec_valid
-			    && (adapter->hdd_wmm_status.ac_status[ac].
-				tspec.ts_info.direction !=
-				SME_QOS_WMM_TS_DIR_DOWNLINK)) {
-				adapter->hdd_wmm_status.ac_status[ac].
-				is_access_allowed = true;
-			}
-			if (!roam_info->fReassocReq &&
-			    !sme_neighbor_roam_is11r_assoc(
-						mac_handle,
-						adapter->vdev_id) &&
-			    !sme_roam_is_ese_assoc(roam_info)) {
-				adapter->hdd_wmm_status.ac_status[ac].
-					is_tspec_valid = false;
-				adapter->hdd_wmm_status.ac_status[ac].
-					is_access_allowed = false;
-			}
-		} else {
-			hdd_debug("ac %d off", ac);
-			/* admission is not required so access is allowed */
-			adapter->hdd_wmm_status.ac_status[ac].
-			is_access_required = false;
-			adapter->hdd_wmm_status.ac_status[ac].
-			is_access_allowed = true;
-		}
-
+		hdd_debug("ac %d off", ac);
+		/* admission is not required so access is allowed */
+		adapter->hdd_wmm_status.ac_status[ac].is_access_required = false;
+		adapter->hdd_wmm_status.ac_status[ac].is_access_allowed = true;
 	}
 
 	return QDF_STATUS_SUCCESS;
@@ -2473,10 +2487,8 @@ bool hdd_wmm_is_acm_allowed(uint8_t vdev_id)
 	struct hdd_context *hdd_ctx;
 
 	hdd_ctx = cds_get_context(QDF_MODULE_ID_HDD);
-	if (!hdd_ctx) {
-		hdd_err("Unable to fetch the hdd context");
+	if (!hdd_ctx)
 		return false;
-	}
 
 	adapter = hdd_get_adapter_by_vdev(hdd_ctx, vdev_id);
 	if (hdd_validate_adapter(adapter))

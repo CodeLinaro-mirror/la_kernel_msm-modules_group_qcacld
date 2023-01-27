@@ -73,19 +73,17 @@ QDF_STATUS os_if_monitor_mode_configure(struct hdd_adapter *adapter,
 	struct nlattr *tb[SET_MONITOR_MODE_CONFIG_MAX + 1];
 	QDF_STATUS status;
 
-	os_if_pkt_enter();
-
 	if (tb[SET_MONITOR_MODE_INVALID])
 		return QDF_STATUS_E_FAILURE;
 
-	vdev = hdd_objmgr_get_vdev(adapter);
+	vdev = hdd_objmgr_get_vdev_by_user(adapter, WLAN_PKT_CAPTURE_ID);
 	if (!vdev)
 		return QDF_STATUS_E_INVAL;
 
 	if (wlan_cfg80211_nla_parse(tb, SET_MONITOR_MODE_CONFIG_MAX,
 				    data, data_len, set_monitor_mode_policy)) {
 		osif_err("invalid monitor attr");
-		hdd_objmgr_put_vdev(vdev);
+		hdd_objmgr_put_vdev_by_user(vdev, WLAN_PKT_CAPTURE_ID);
 		return QDF_STATUS_E_INVAL;
 	}
 
@@ -160,9 +158,7 @@ QDF_STATUS os_if_monitor_mode_configure(struct hdd_adapter *adapter,
 		   frame_filter.connected_beacon_interval);
 
 	status = ucfg_pkt_capture_set_filter(frame_filter, vdev);
-	hdd_objmgr_put_vdev(vdev);
-
-	os_if_pkt_exit();
+	hdd_objmgr_put_vdev_by_user(vdev, WLAN_PKT_CAPTURE_ID);
 
 	return status;
 }

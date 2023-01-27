@@ -1,6 +1,6 @@
 /*
- * Copyright (c) 2011-2020 The Linux Foundation. All rights reserved.
- * Copyright (c) 2022 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) 2011-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2021-2022 Qualcomm Innovation Center, Inc. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -137,15 +137,6 @@ typedef enum eMgmtFrmDropReason {
 } tMgmtFrmDropReason;
 
 /**
- * is_mgmt_protected  -  check RMF enabled for the peer
- * @vdev_id: vdev id
- * @peer_mac_addr: peer mac address
- *
- * Return: True if RMF enabled and key is installed
- */
-bool is_mgmt_protected(uint32_t vdev_id, const uint8_t *peer_mac_addr);
-
-/**
  * Function to initialize LIM state machines.
  * This called upon LIM thread creation.
  */
@@ -156,7 +147,15 @@ QDF_STATUS lim_start(struct mac_context *mac);
 QDF_STATUS pe_start(struct mac_context *mac);
 void pe_stop(struct mac_context *mac);
 
-#ifdef WLAN_FEATURE_11W
+/**
+ * is_mgmt_protected  -  check RMF enabled for the peer
+ * @vdev_id: vdev id
+ * @peer_mac_addr: peer mac address
+ *
+ * Return: True if RMF enabled and key is installed
+ */
+bool is_mgmt_protected(uint32_t vdev_id, const uint8_t *peer_mac_addr);
+
 /**
  * lim_stop_pmfcomeback_timer() - stop pmf comeback timer
  * @session: Pointer to PE session
@@ -164,11 +163,6 @@ void pe_stop(struct mac_context *mac);
  * Return: None
  */
 void lim_stop_pmfcomeback_timer(struct pe_session *session);
-#else
-static inline void lim_stop_pmfcomeback_timer(struct pe_session *session)
-{
-}
-#endif
 
 /**
  * pe_register_mgmt_rx_frm_callback() - registers callback for receiving
@@ -261,25 +255,6 @@ void lim_trigger_sta_deletion(struct mac_context *mac, tpDphHashNode sta,
 void lim_send_sme_tdls_del_sta_ind(struct mac_context *mac, tpDphHashNode sta,
 				   struct pe_session *pe_session,
 				   uint16_t reasonCode);
-
-/**
- * lim_set_tdls_flags() - update tdls flags based on newer STA connection
- * information
- * @roam_sync_ind_ptr: pointer to roam offload structure
- * @ft_session_ptr: pointer to PE session
- *
- * Set TDLS flags as per new STA connection capabilities.
- *
- * Return: None
- */
-void lim_set_tdls_flags(struct roam_offload_synch_ind *roam_sync_ind_ptr,
-			struct pe_session *ft_session_ptr);
-#else
-static inline
-void lim_set_tdls_flags(struct roam_offload_synch_ind *roam_sync_ind_ptr,
-			struct pe_session *ft_session_ptr)
-{
-}
 #endif
 
 /* / Function that checks for change in AP's capabilties on STA */
@@ -309,14 +284,28 @@ void lim_send_heart_beat_timeout_ind(struct mac_context *mac, struct pe_session 
 tMgmtFrmDropReason lim_is_pkt_candidate_for_drop(struct mac_context *mac,
 						 uint8_t *pRxPacketInfo,
 						 uint32_t subType);
+
+bool lim_is_sb_disconnect_allowed_fl(struct pe_session *session,
+				     const char *func, uint32_t line);
+
+/**
+ * lim_is_sb_disconnect_allowed() - check pe session state to see if disconnect
+ * is already in progress.
+ * @session: pe session
+ *
+ * Return: false if disconnect is already in progress
+ */
+#define lim_is_sb_disconnect_allowed(session) \
+	lim_is_sb_disconnect_allowed_fl(session, __func__, __LINE__)
+
 #ifdef WLAN_FEATURE_ROAM_OFFLOAD
 /**
  * pe_roam_synch_callback() - Callback registered at wma, gets invoked when
  * ROAM SYNCH event is received from firmware
  * @mac_ctx: global mac context
+ * @vdev_id: VDEV id
  * @roam_sync_ind_ptr: Structure with roam synch parameters
- * @bss_desc_ptr: bss_description pointer for new bss to which the firmware has
- * started roaming
+ * @ie_len: ie length
  * @reason: Operation to be done by the callback
  *
  * This is a PE level callback called from WMA to complete the roam synch
@@ -327,8 +316,9 @@ tMgmtFrmDropReason lim_is_pkt_candidate_for_drop(struct mac_context *mac,
  */
 QDF_STATUS
 pe_roam_synch_callback(struct mac_context *mac_ctx,
+		       uint8_t vdev_id,
 		       struct roam_offload_synch_ind *roam_sync_ind_ptr,
-		       struct bss_description *bss_desc_ptr,
+		       uint16_t ie_len,
 		       enum sir_roam_op_code reason);
 
 void
@@ -356,8 +346,9 @@ pe_disconnect_callback(struct mac_context *mac, uint8_t vdev_id,
 #else
 static inline QDF_STATUS
 pe_roam_synch_callback(struct mac_context *mac_ctx,
+		       uint8_t vdev_id,
 		       struct roam_offload_synch_ind *roam_sync_ind_ptr,
-		       struct bss_description *bss_desc_ptr,
+		       uint16_t ie_len,
 		       enum sir_roam_op_code reason)
 {
 	return QDF_STATUS_E_NOSUPPORT;
@@ -474,15 +465,6 @@ void __lim_process_sme_assoc_cnf_new(struct mac_context *, uint32_t, uint32_t *)
  * Return: None
  */
 void lim_process_sme_addts_rsp_timeout(struct mac_context *mac, uint32_t param);
-#ifdef FEATURE_WLAN_MCC_TO_SCC_SWITCH
-void lim_fill_join_rsp_ht_caps(struct pe_session *session,
-			       struct join_rsp *rsp);
-#else
-static inline
-void lim_fill_join_rsp_ht_caps(struct pe_session *session,
-			       struct join_rsp *rsp)
-{}
-#endif
 QDF_STATUS lim_update_ext_cap_ie(struct mac_context *mac_ctx, uint8_t *ie_data,
 				 uint8_t *local_ie_buf, uint16_t *local_ie_len,
 				 struct pe_session *session);
@@ -521,12 +503,175 @@ enum ani_akm_type lim_translate_rsn_oui_to_akm_type(uint8_t auth_suite[4]);
  */
 void lim_fill_roamed_peer_twt_caps(struct mac_context *mac_ctx, uint8_t vdev_id,
 				   struct roam_offload_synch_ind *roam_synch);
+
+/**
+ * lim_set_twt_peer_capabilities() - Update Peer TWT capabilities
+ * @mac_ctx: Pointer to mac context
+ * @peer_mac: peer mac address
+ * @he_cap: pointer to HE capabilities IE
+ * @he_op: pointer to HE IE
+ *
+ * Based on the peer IE capabilities, update the TWT peer private object
+ *
+ * Return: None
+ */
+void lim_set_twt_peer_capabilities(struct mac_context *mac_ctx,
+				   struct qdf_mac_addr *peer_mac,
+				   tDot11fIEhe_cap *he_cap,
+				   tDot11fIEhe_op *he_op);
 #else
 static inline
 void lim_fill_roamed_peer_twt_caps(struct mac_context *mac_ctx, uint8_t vdev_id,
 				   struct roam_offload_synch_ind *roam_synch)
 {}
+
+static inline
+void lim_set_twt_peer_capabilities(struct mac_context *mac_ctx,
+				    struct qdf_mac_addr *peer_mac,
+				    tDot11fIEhe_cap *he_cap,
+				    tDot11fIEhe_op *he_op)
+{}
 #endif
 
+/**
+ * lim_fill_pe_session() - Lim fill pe session
+ * @mac_ctx: Pointer to mac context
+ * @session: pe session
+ * @bss_desc: Pointer to bss description
+ *
+ * This api will fill lim pe session with info
+ * from bss description
+ *
+ * Return: qdf status
+ */
+QDF_STATUS
+lim_fill_pe_session(struct mac_context *mac_ctx,
+		    struct pe_session *session,
+		    struct bss_description *bss_desc);
+
+#if defined(WLAN_FEATURE_ROAM_OFFLOAD) && defined(WLAN_FEATURE_11BE_MLO)
+/**
+ * lim_cm_roam_create_session() - Create pe session for legacy to MLO roaming
+ * @mac_ctx: Pointer to mac context
+ * @vdev_id: vdev id
+ * @roam_synch: Pointer to roam synch indication
+ *
+ * This api will check if vdev is link vdev and create a new pe session
+ * for legacy to MLO roaming case.
+ *
+ * Return: pe session
+ */
+struct pe_session *
+lim_cm_roam_create_session(struct mac_context *mac_ctx,
+			   uint8_t vdev_id,
+			   struct roam_offload_synch_ind *sync_ind);
+
+/**
+ * lim_create_and_fill_link_session() - handler for legacy to mlo roaming
+ * @mac_ctx: Pointer to mac context
+ * @vdev_id: vdev id
+ * @roam_synch: Pointer to roam synch indication
+ * @ie_len: ie length
+ *
+ * This is a lim level api called to handle legacy to MLO roaming scenario.
+ *
+ * Return: qdf status
+ */
+QDF_STATUS
+lim_create_and_fill_link_session(struct mac_context *mac_ctx,
+				 uint8_t vdev_id,
+				 struct roam_offload_synch_ind *sync_ind,
+				 uint16_t ie_len);
+
+/**
+ * lim_cm_fill_link_session() - Update link session parameters
+ * @mac_ctx: Pointer to mac context
+ * @vdev_id: vdev id
+ * @pe_session: Pointer to pe session
+ * @roam_synch: Pointer to roam synch indication
+ * @ie_len: ie length
+ *
+ * This api will fill pe session and also fill the BSS descriptor
+ * which will be helpful further to complete the roam synch propagation.
+ *
+ * Return: qdf status
+ */
+QDF_STATUS
+lim_cm_fill_link_session(struct mac_context *mac_ctx,
+			 uint8_t vdev_id,
+			 struct pe_session *pe_session,
+			 struct roam_offload_synch_ind *sync_ind,
+			 uint16_t ie_len);
+
+/**
+ * lim_roam_mlo_create_peer() - Create roam mlo peer
+ * @mac_ctx: Pointer to mac context
+ * @sync_ind: Pointer to roam synch indication
+ * @vdev_id: vdev id
+ * @peer_mac: Peer mac pointer
+ *
+ * This api will create mlo peer called during mlo roaming scenario
+ *
+ * Return: none
+ */
+void lim_roam_mlo_create_peer(struct mac_context *mac,
+			      struct roam_offload_synch_ind *sync_ind,
+			      uint8_t vdev_id,
+			      uint8_t *peer_mac);
+
+/**
+ * lim_mlo_roam_delete_link_peer() - Delete mlo link peer
+ * @pe_session: Pointer to pe session
+ * @sta_ds: sta state node
+ *
+ * This api will delete mlo link peer called during mlo roaming scenario
+ *
+ * Return: none
+ */
+void
+lim_mlo_roam_delete_link_peer(struct pe_session *pe_session,
+			      tpDphHashNode sta_ds);
+#else
+static inline struct pe_session *
+lim_cm_roam_create_session(struct mac_context *mac_ctx,
+			   uint8_t vdev_id,
+			   struct roam_offload_synch_ind *sync_ind)
+{
+	return NULL;
+}
+
+static inline QDF_STATUS
+lim_create_and_fill_link_session(struct mac_context *mac_ctx,
+				 uint8_t vdev_id,
+				 struct roam_offload_synch_ind *sync_ind,
+				 uint16_t ie_len)
+{
+	return QDF_STATUS_E_NOSUPPORT;
+}
+
+static inline QDF_STATUS
+lim_cm_fill_link_session(struct mac_context *mac_ctx,
+			 uint8_t vdev_id,
+			 struct pe_session *pe_session,
+			 struct roam_offload_synch_ind *sync_ind,
+			 uint16_t ie_len)
+{
+	return QDF_STATUS_E_NOSUPPORT;
+}
+
+static inline void
+lim_roam_mlo_create_peer(struct mac_context *mac,
+			 struct roam_offload_synch_ind *sync_ind,
+			 uint8_t vdev_id,
+			 uint8_t *peer_mac)
+{
+}
+
+static inline void
+lim_mlo_roam_delete_link_peer(struct pe_session *pe_session,
+			      tpDphHashNode sta_ds)
+{
+}
+#endif /* WLAN_FEATURE_ROAM_OFFLOAD && WLAN_FEATURE_11BE_MLO */
 /************************************************************/
 #endif /* __LIM_API_H */

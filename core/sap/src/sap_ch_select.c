@@ -1,5 +1,6 @@
 /*
  * Copyright (c) 2012-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2022 Qualcomm Innovation Center, Inc. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -49,6 +50,8 @@
 #include "pld_common.h"
 #include "wlan_reg_services_api.h"
 #include <wlan_scan_utils_api.h>
+#include <wlan_cp_stats_mc_ucfg_api.h>
+#include <wlan_policy_mgr_api.h>
 
 /*--------------------------------------------------------------------------
    Function definitions
@@ -414,6 +417,9 @@ static bool sap_chan_sel_init(mac_handle_t mac_handle,
 	struct mac_context *mac = MAC_CONTEXT(mac_handle);
 	bool include_dfs_ch = true;
 	uint8_t sta_sap_scc_on_dfs_chnl_config_value;
+	bool ch_support_puncture;
+	bool is_sta_sap_scc;
+	bool sta_sap_scc_on_indoor_channel;
 
 	pSpectInfoParams->numSpectChans =
 		mac->scan.base_channels.numChannels;
@@ -439,14 +445,14 @@ static bool sap_chan_sel_init(mac_handle_t mac_handle,
 	    ACS_DFS_MODE_DISABLE == sap_ctx->dfs_mode)
 		include_dfs_ch = false;
 
+	sta_sap_scc_on_indoor_channel =
+		policy_mgr_get_sta_sap_scc_allowed_on_indoor_chnl(mac->psoc);
+
 	/* Fill the channel number in the spectrum in the operating freq band */
 	for (channelnum = 0;
 	     channelnum < pSpectInfoParams->numSpectChans;
 	     channelnum++, pChans++, pSpectCh++) {
-		uint8_t channel;
-
-		channel = wlan_reg_freq_to_chan(mac->pdev, *pChans);
-
+		ch_support_puncture = false;
 		pSpectCh->chan_freq = *pChans;
 		/* Initialise for all channels */
 		pSpectCh->rssiAgr = SOFTAP_MIN_RSSI;
@@ -455,10 +461,16 @@ static bool sap_chan_sel_init(mac_handle_t mac_handle,
 
 		/* check if the channel is in NOL blacklist */
 		if (sap_dfs_is_channel_in_nol_list(
-					sap_ctx, channel,
+					sap_ctx, *pChans,
 					PHY_SINGLE_CHANNEL_CENTERED)) {
-			sap_debug_rl("Ch %d is in NOL list", channel);
-			continue;
+			if (sap_acs_is_puncture_applicable(sap_ctx->acs_cfg)) {
+				sap_debug_rl("freq %d is in NOL list, can be punctured",
+					     *pChans);
+				ch_support_puncture = true;
+			} else {
+				sap_debug_rl("freq %d is in NOL list", *pChans);
+				continue;
+			}
 		}
 
 		if (!include_dfs_ch ||
@@ -466,26 +478,43 @@ static bool sap_chan_sel_init(mac_handle_t mac_handle,
 			if (wlan_reg_is_dfs_for_freq(mac->pdev,
 						     pSpectCh->chan_freq)) {
 				sap_debug("DFS Ch %d not considered for ACS. include_dfs_ch %u, sta_sap_scc_on_dfs_chnl_config_value %d",
-					channel, include_dfs_ch,
-					sta_sap_scc_on_dfs_chnl_config_value);
+					  *pChans, include_dfs_ch,
+					  sta_sap_scc_on_dfs_chnl_config_value);
 				continue;
 			}
 		}
 
 		if (!policy_mgr_is_sap_freq_allowed(mac->psoc, *pChans)) {
-			QDF_TRACE(QDF_MODULE_ID_SAP, QDF_TRACE_LEVEL_INFO_HIGH,
-				  "%s: Skip freq %d", __func__, *pChans);
-			continue;
+			if (sap_acs_is_puncture_applicable(sap_ctx->acs_cfg)) {
+				sap_info("freq %d is not allowed, can be punctured",
+					 *pChans);
+				ch_support_puncture = true;
+			} else {
+				sap_info("Skip freq %d", *pChans);
+				continue;
+			}
 		}
 
-		/* OFDM rates are not supported on channel 14 */
-		if (channel == 14 &&
-		    eCSR_DOT11_MODE_11b != sap_ctx->csr_roamProfile.phyMode)
+		/* OFDM rates are not supported on frequency 2484 */
+		if (*pChans == 2484 &&
+		    eCSR_DOT11_MODE_11b != sap_ctx->phyMode)
 			continue;
 
 		/* Skip DSRC channels */
-		if (wlan_reg_is_dsrc_chan(mac->pdev, channel))
+		if (wlan_reg_is_dsrc_freq(pSpectCh->chan_freq))
 			continue;
+
+		/* Skip indoor channels for non-scc indoor scenario*/
+		is_sta_sap_scc = policy_mgr_is_sta_sap_scc(mac->psoc,
+							   *pChans);
+		if (!(is_sta_sap_scc && sta_sap_scc_on_indoor_channel) &&
+		    !policy_mgr_sap_allowed_on_indoor_freq(mac->psoc,
+							   mac->pdev,
+							   *pChans)) {
+			sap_debug("Do not allow SAP on indoor frequency %u",
+				  *pChans);
+			continue;
+		}
 
 		/*
 		 * Skip the channels which are not in ACS config from user
@@ -497,7 +526,8 @@ static bool sap_chan_sel_init(mac_handle_t mac_handle,
 			continue;
 
 		pSpectCh->valid = true;
-		pSpectCh->weight = 0;
+		if (!ch_support_puncture)
+			pSpectCh->weight = 0;
 	}
 
 	return true;
@@ -626,10 +656,10 @@ static uint32_t sap_weight_channel_noise_floor(struct sap_context *sap_ctx,
 	if (noise_floor_weight > softap_nf_weight_local)
 		noise_floor_weight = softap_nf_weight_local;
 
-	sap_debug("nf=%d, nfwc=%d, nfwl=%d, nfw=%d",
+	sap_debug("nf=%d, nfwc=%d, nfwl=%d, nfw=%d freq=%d",
 		  channel_stat->noise_floor,
 		  softap_nf_weight_cfg, softap_nf_weight_local,
-		  noise_floor_weight);
+		  noise_floor_weight, channel_stat->channelfreq);
 
 	return noise_floor_weight;
 }
@@ -1024,15 +1054,16 @@ static void sap_interference_rssi_count_5G(tSapSpectChInfo *spect_ch,
  */
 
 static void sap_interference_rssi_count(tSapSpectChInfo *spect_ch,
-	tSapSpectChInfo *spectch_start,
-	tSapSpectChInfo *spectch_end)
+					tSapSpectChInfo *spectch_start,
+					tSapSpectChInfo *spectch_end,
+					struct mac_context *mac)
 {
 	if (!spect_ch) {
 		sap_err("spect_ch is NULL");
 		return;
 	}
 
-	switch (wlan_freq_to_chan(spect_ch->chan_freq)) {
+	switch (wlan_reg_freq_to_chan(mac->pdev, spect_ch->chan_freq)) {
 	case CHANNEL_1:
 		sap_update_rssi_bsscount(spect_ch, 1, true,
 			spectch_start, spectch_end);
@@ -1282,7 +1313,8 @@ static void sap_compute_spect_weight(tSapChSelSpectInfo *pSpectInfoParams,
 	qdf_list_node_t *cur_lst = NULL, *next_lst = NULL;
 	struct scan_cache_node *cur_node = NULL;
 	uint32_t normalized_weight;
-	uint8_t normalize_factor;
+	uint8_t normalize_factor = 100;
+	uint8_t dfs_normalize_factor;
 	uint32_t chan_freq;
 	struct acs_weight *weight_list =
 				mac->mlme_cfg->acs.normalize_weight_chan;
@@ -1327,7 +1359,7 @@ static void sap_compute_spect_weight(tSapChSelSpectInfo *pSpectInfoParams,
 
 			if (WLAN_REG_IS_24GHZ_CH_FREQ(chan_freq))
 				sap_interference_rssi_count(pSpectCh,
-					spectch_start, spectch_end);
+					spectch_start, spectch_end, mac);
 			else
 				sap_interference_rssi_count_5G(
 				    pSpectCh, ch_width, secondaryChannelOffset,
@@ -1401,23 +1433,14 @@ static void sap_compute_spect_weight(tSapChSelSpectInfo *pSpectInfoParams,
 
 		chan_freq = pSpectCh->chan_freq;
 
-		if (wlan_reg_is_dfs_for_freq(mac->pdev, chan_freq)) {
-			normalize_factor =
-				MLME_GET_DFS_CHAN_WEIGHT(
-				mac->mlme_cfg->acs.np_chan_weightage);
-			freq_present_in_list = true;
-			sap_debug_rl("DFS channel weightage %d",
-				     normalize_factor);
-		}
-
 		/* Check if the freq is present in range list */
 		for (i = 0; i < mac->mlme_cfg->acs.num_weight_range; i++) {
 			if (chan_freq >= range_list[i].start_freq &&
 			    chan_freq <= range_list[i].end_freq) {
 				normalize_factor =
 					range_list[i].normalize_weight;
-				sap_debug("Range list, freq %d normalize weight factor %d",
-					  chan_freq, normalize_factor);
+				sap_debug_rl("Range list, freq %d normalize weight factor %d",
+					     chan_freq, normalize_factor);
 				freq_present_in_list = true;
 			}
 		}
@@ -1433,6 +1456,21 @@ static void sap_compute_spect_weight(tSapChSelSpectInfo *pSpectInfoParams,
 					  chan_freq, normalize_factor);
 				freq_present_in_list = true;
 			}
+		}
+
+		if (wlan_reg_is_dfs_for_freq(mac->pdev, chan_freq)) {
+			dfs_normalize_factor =
+				MLME_GET_DFS_CHAN_WEIGHT(
+				mac->mlme_cfg->acs.np_chan_weightage);
+			if (freq_present_in_list)
+				normalize_factor =
+					qdf_min(dfs_normalize_factor,
+						normalize_factor);
+			else
+				normalize_factor = dfs_normalize_factor;
+			freq_present_in_list = true;
+			sap_debug_rl("DFS channel weightage %d min %d",
+				     dfs_normalize_factor, normalize_factor);
 		}
 
 		if (freq_present_in_list) {
@@ -1451,9 +1489,10 @@ static void sap_compute_spect_weight(tSapChSelSpectInfo *pSpectInfoParams,
 		pSpectCh->weight_copy = pSpectCh->weight;
 
 debug_info:
-		sap_debug_rl("freq = %d, weight = %d rssi = %d bss count = %d",
+		sap_debug_rl("freq = %d, weight = %d rssi = %d bss count = %d factor %d",
 			     pSpectCh->chan_freq, pSpectCh->weight,
-			     pSpectCh->rssiAgr, pSpectCh->bssCount);
+			     pSpectCh->rssiAgr, pSpectCh->bssCount,
+			     normalize_factor);
 
 		pSpectCh++;
 	}
@@ -1538,12 +1577,15 @@ static void sap_sort_chl_weight(tSapChSelSpectInfo *pSpectInfoParams)
 
 /**
  * sap_sort_chl_weight_80_mhz() - to sort the channels with the least weight
+ * @mac_ctx: pointer to max context
+ * @sap_ctx: Pointer to the struct sap_context *structure
  * @pSpectInfoParams: Pointer to the tSapChSelSpectInfo structure
  * Function to sort the channels with the least weight first for HT80 channels
  *
  * Return: none
  */
 static void sap_sort_chl_weight_80_mhz(struct mac_context *mac_ctx,
+				       struct sap_context *sap_ctx,
 				       tSapChSelSpectInfo *pSpectInfoParams)
 {
 	uint8_t i, j;
@@ -1562,6 +1604,7 @@ static void sap_sort_chl_weight_80_mhz(struct mac_context *mac_ctx,
 			continue;
 
 		acs_ch_params.ch_width = CH_WIDTH_80MHZ;
+		sap_acs_set_puncture_support(sap_ctx, &acs_ch_params);
 
 		wlan_reg_set_channel_params_for_freq(mac_ctx->pdev,
 						     pSpectInfo[j].chan_freq,
@@ -1666,6 +1709,8 @@ static void sap_sort_chl_weight_80_mhz(struct mac_context *mac_ctx,
 
 /**
  * sap_sort_chl_weight_vht160() - to sort the channels with the least weight
+ * @mac_ctx: pointer to max context
+ * @sap_ctx: Pointer to the struct sap_context *structure
  * @pSpectInfoParams: Pointer to the tSapChSelSpectInfo structure
  *
  * Function to sort the channels with the least weight first for VHT160 channels
@@ -1673,6 +1718,7 @@ static void sap_sort_chl_weight_80_mhz(struct mac_context *mac_ctx,
  * Return: none
  */
 static void sap_sort_chl_weight_160_mhz(struct mac_context *mac_ctx,
+					struct sap_context *sap_ctx,
 					tSapChSelSpectInfo *pSpectInfoParams)
 {
 	uint8_t i, j;
@@ -1691,6 +1737,7 @@ static void sap_sort_chl_weight_160_mhz(struct mac_context *mac_ctx,
 			continue;
 
 		acs_ch_params.ch_width = CH_WIDTH_160MHZ;
+		sap_acs_set_puncture_support(sap_ctx, &acs_ch_params);
 
 		wlan_reg_set_channel_params_for_freq(mac_ctx->pdev,
 						     pSpectInfo[j].chan_freq,
@@ -1829,6 +1876,246 @@ static void sap_sort_chl_weight_160_mhz(struct mac_context *mac_ctx,
 	}
 }
 
+#if defined(WLAN_FEATURE_11BE)
+/**
+ * sap_sort_chl_weight_320_mhz() - to sort the channels with the least weight
+ * @mac_ctx: pointer to max context
+ * @sap_ctx: Pointer to the struct sap_context *structure
+ * @pSpectInfoParams: Pointer to the tSapChSelSpectInfo structure
+ *
+ * Function to sort the channels with the least weight first for 320MHz channels
+ *
+ * Return: none
+ */
+static void sap_sort_chl_weight_320_mhz(struct mac_context *mac_ctx,
+					struct sap_context *sap_ctx,
+					tSapChSelSpectInfo *pSpectInfoParams)
+{
+	uint8_t i, j;
+	tSapSpectChInfo *pSpectInfo;
+	uint8_t minIdx;
+	struct ch_params acs_ch_params;
+	int8_t center_freq_diff;
+	uint32_t combined_weight;
+	uint32_t min_ch_weight;
+
+	pSpectInfo = pSpectInfoParams->pSpectCh;
+
+	for (j = 0; j < pSpectInfoParams->numSpectChans; j++) {
+		if (pSpectInfo[j].weight_calc_done)
+			continue;
+
+		acs_ch_params.ch_width = CH_WIDTH_320MHZ;
+		sap_acs_set_puncture_support(sap_ctx, &acs_ch_params);
+
+		wlan_reg_set_channel_params_for_freq(mac_ctx->pdev,
+						     pSpectInfo[j].chan_freq,
+						     0, &acs_ch_params);
+
+		/* Check if the freq supports 320 Mhz */
+		if (acs_ch_params.ch_width != CH_WIDTH_320MHZ) {
+			pSpectInfo[j].weight = SAP_ACS_WEIGHT_MAX * 16;
+			pSpectInfo[j].weight_calc_done = true;
+			continue;
+		}
+
+		center_freq_diff = acs_ch_params.mhz_freq_seg1 -
+				   pSpectInfo[j].chan_freq;
+
+		/* This channel frequency does not have all channels */
+		if (center_freq_diff != 150) {
+			pSpectInfo[j].weight = SAP_ACS_WEIGHT_MAX * 16;
+			pSpectInfo[j].weight_calc_done = true;
+			continue;
+		}
+
+		/* no other freq left for 320 Mhz operation in spectrum */
+		if (j + 15 > pSpectInfoParams->numSpectChans)
+			continue;
+
+		/* Check whether all frequencies are present for 160 Mhz */
+
+		if (!(((pSpectInfo[j].chan_freq + 20) ==
+			pSpectInfo[j + 1].chan_freq) &&
+			((pSpectInfo[j].chan_freq + 40) ==
+				 pSpectInfo[j + 2].chan_freq) &&
+			((pSpectInfo[j].chan_freq + 60) ==
+				 pSpectInfo[j + 3].chan_freq) &&
+			((pSpectInfo[j].chan_freq + 80) ==
+				 pSpectInfo[j + 4].chan_freq) &&
+			((pSpectInfo[j].chan_freq + 100) ==
+				 pSpectInfo[j + 5].chan_freq) &&
+			((pSpectInfo[j].chan_freq + 120) ==
+				 pSpectInfo[j + 6].chan_freq) &&
+			((pSpectInfo[j].chan_freq + 140) ==
+				 pSpectInfo[j + 7].chan_freq) &&
+			((pSpectInfo[j].chan_freq + 160) ==
+				 pSpectInfo[j + 8].chan_freq) &&
+			((pSpectInfo[j].chan_freq + 180) ==
+				 pSpectInfo[j + 9].chan_freq) &&
+			((pSpectInfo[j].chan_freq + 200) ==
+				 pSpectInfo[j + 10].chan_freq) &&
+			((pSpectInfo[j].chan_freq + 220) ==
+				 pSpectInfo[j + 11].chan_freq) &&
+			((pSpectInfo[j].chan_freq + 240) ==
+				 pSpectInfo[j + 12].chan_freq) &&
+			((pSpectInfo[j].chan_freq + 260) ==
+				 pSpectInfo[j + 13].chan_freq) &&
+			((pSpectInfo[j].chan_freq + 280) ==
+				 pSpectInfo[j + 14].chan_freq) &&
+			((pSpectInfo[j].chan_freq + 300) ==
+				 pSpectInfo[j + 15].chan_freq))) {
+			/*
+			 * some channels does not exist in pSectInfo array,
+			 * skip this channel and those in the same ETH320 width
+			 */
+			pSpectInfo[j].weight = SAP_ACS_WEIGHT_MAX * 16;
+			pSpectInfo[j].weight_calc_done = true;
+			if ((pSpectInfo[j].chan_freq + 20) ==
+					pSpectInfo[j + 1].chan_freq) {
+				pSpectInfo[j + 1].weight =
+					SAP_ACS_WEIGHT_MAX * 16;
+				pSpectInfo[j + 1].weight_calc_done = true;
+			}
+			if ((pSpectInfo[j].chan_freq + 40) ==
+					pSpectInfo[j + 2].chan_freq) {
+				pSpectInfo[j + 2].weight =
+					SAP_ACS_WEIGHT_MAX * 16;
+				pSpectInfo[j + 2].weight_calc_done = true;
+			}
+			if ((pSpectInfo[j].chan_freq + 60) ==
+					pSpectInfo[j + 3].chan_freq) {
+				pSpectInfo[j + 3].weight =
+					SAP_ACS_WEIGHT_MAX * 16;
+				pSpectInfo[j + 3].weight_calc_done = true;
+			}
+			if ((pSpectInfo[j].chan_freq + 80) ==
+					pSpectInfo[j + 4].chan_freq) {
+				pSpectInfo[j + 4].weight =
+					SAP_ACS_WEIGHT_MAX * 16;
+				pSpectInfo[j + 4].weight_calc_done = true;
+			}
+			if ((pSpectInfo[j].chan_freq + 100) ==
+					pSpectInfo[j + 5].chan_freq) {
+				pSpectInfo[j + 5].weight =
+					SAP_ACS_WEIGHT_MAX * 16;
+				pSpectInfo[j + 5].weight_calc_done = true;
+			}
+			if ((pSpectInfo[j].chan_freq + 120) ==
+					pSpectInfo[j + 6].chan_freq) {
+				pSpectInfo[j + 6].weight =
+					SAP_ACS_WEIGHT_MAX * 16;
+				pSpectInfo[j + 6].weight_calc_done = true;
+			}
+			if ((pSpectInfo[j].chan_freq + 140) ==
+					pSpectInfo[j + 7].chan_freq) {
+				pSpectInfo[j + 7].weight =
+					SAP_ACS_WEIGHT_MAX * 16;
+				pSpectInfo[j + 7].weight_calc_done = true;
+			}
+			if ((pSpectInfo[j].chan_freq + 160) ==
+					pSpectInfo[j + 8].chan_freq) {
+				pSpectInfo[j + 8].weight =
+					SAP_ACS_WEIGHT_MAX * 16;
+				pSpectInfo[j + 8].weight_calc_done = true;
+			}
+			if ((pSpectInfo[j].chan_freq + 180) ==
+					pSpectInfo[j + 9].chan_freq) {
+				pSpectInfo[j + 9].weight =
+					SAP_ACS_WEIGHT_MAX * 16;
+				pSpectInfo[j + 9].weight_calc_done = true;
+			}
+			if ((pSpectInfo[j].chan_freq + 200) ==
+					pSpectInfo[j + 10].chan_freq) {
+				pSpectInfo[j + 10].weight =
+					SAP_ACS_WEIGHT_MAX * 16;
+				pSpectInfo[j + 10].weight_calc_done = true;
+			}
+			if ((pSpectInfo[j].chan_freq + 220) ==
+					pSpectInfo[j + 11].chan_freq) {
+				pSpectInfo[j + 11].weight =
+					SAP_ACS_WEIGHT_MAX * 16;
+				pSpectInfo[j + 11].weight_calc_done = true;
+			}
+			if ((pSpectInfo[j].chan_freq + 240) ==
+					pSpectInfo[j + 12].chan_freq) {
+				pSpectInfo[j + 12].weight =
+					SAP_ACS_WEIGHT_MAX * 16;
+				pSpectInfo[j + 12].weight_calc_done = true;
+			}
+			if ((pSpectInfo[j].chan_freq + 260) ==
+					pSpectInfo[j + 13].chan_freq) {
+				pSpectInfo[j + 13].weight =
+					SAP_ACS_WEIGHT_MAX * 16;
+				pSpectInfo[j + 13].weight_calc_done = true;
+			}
+			if ((pSpectInfo[j].chan_freq + 280) ==
+					pSpectInfo[j + 14].chan_freq) {
+				pSpectInfo[j + 14].weight =
+					SAP_ACS_WEIGHT_MAX * 16;
+				pSpectInfo[j + 14].weight_calc_done = true;
+			}
+			if ((pSpectInfo[j].chan_freq + 300) ==
+					pSpectInfo[j + 15].chan_freq) {
+				pSpectInfo[j + 15].weight =
+					SAP_ACS_WEIGHT_MAX * 16;
+				pSpectInfo[j + 15].weight_calc_done = true;
+			}
+
+			continue;
+		}
+
+		/* We have 16 channels to calculate cumulative weight */
+		combined_weight = pSpectInfo[j].weight +
+				  pSpectInfo[j + 1].weight +
+				  pSpectInfo[j + 2].weight +
+				  pSpectInfo[j + 3].weight +
+				  pSpectInfo[j + 4].weight +
+				  pSpectInfo[j + 5].weight +
+				  pSpectInfo[j + 6].weight +
+				  pSpectInfo[j + 7].weight +
+				  pSpectInfo[j + 8].weight +
+				  pSpectInfo[j + 9].weight +
+				  pSpectInfo[j + 10].weight +
+				  pSpectInfo[j + 11].weight +
+				  pSpectInfo[j + 12].weight +
+				  pSpectInfo[j + 13].weight +
+				  pSpectInfo[j + 14].weight +
+				  pSpectInfo[j + 15].weight;
+
+		min_ch_weight = pSpectInfo[j].weight;
+		minIdx = 0;
+
+		for (i = 0; i < 16; i++) {
+			if (min_ch_weight > pSpectInfo[j + i].weight) {
+				min_ch_weight = pSpectInfo[j + i].weight;
+				minIdx = i;
+			}
+			pSpectInfo[j + i].weight = SAP_ACS_WEIGHT_MAX * 16;
+			pSpectInfo[j + i].weight_calc_done = true;
+		}
+
+		pSpectInfo[j + minIdx].weight = combined_weight;
+
+		sap_debug("best freq = %d for 320mhz center freq %d combined weight = %d",
+			  pSpectInfo[j + minIdx].chan_freq,
+			  acs_ch_params.mhz_freq_seg1,
+			  combined_weight);
+	}
+
+	sap_sort_chl_weight(pSpectInfoParams);
+
+	pSpectInfo = pSpectInfoParams->pSpectCh;
+	for (j = 0; j < (pSpectInfoParams->numSpectChans); j++) {
+		sap_debug_rl("freq = %d weight = %d rssi = %d bss count = %d",
+			     pSpectInfo->chan_freq, pSpectInfo->weight,
+			     pSpectInfo->rssiAgr, pSpectInfo->bssCount);
+
+		pSpectInfo++;
+	}
+}
+#endif /* WLAN_FEATURE_11BE */
+
 /**
  * sap_allocate_max_weight_ht40_24_g() - allocate max weight for 40Mhz
  *                                       to all 2.4Ghz channels
@@ -1904,7 +2191,8 @@ static void sap_sort_chl_weight_ht40_24_g(struct mac_context *mac_ctx,
 	 */
 	for (i = 0; i < ARRAY_SIZE(acs_ht40_channels24_g); i++) {
 		for (j = 0; j < pSpectInfoParams->numSpectChans; j++) {
-			channel = wlan_freq_to_chan(pSpectInfo[j].chan_freq);
+			channel = wlan_reg_freq_to_chan(mac_ctx->pdev,
+							pSpectInfo[j].chan_freq);
 			if (channel == acs_ht40_channels24_g[i].chStartNum)
 				break;
 		}
@@ -2179,11 +2467,16 @@ static void sap_sort_chl_weight_all(struct mac_context *mac_ctx,
 		break;
 	case CH_WIDTH_80MHZ:
 	case CH_WIDTH_80P80MHZ:
-		sap_sort_chl_weight_80_mhz(mac_ctx, pSpectInfoParams);
+		sap_sort_chl_weight_80_mhz(mac_ctx, sap_ctx, pSpectInfoParams);
 		break;
 	case CH_WIDTH_160MHZ:
-		sap_sort_chl_weight_160_mhz(mac_ctx, pSpectInfoParams);
+		sap_sort_chl_weight_160_mhz(mac_ctx, sap_ctx, pSpectInfoParams);
 		break;
+#if defined(WLAN_FEATURE_11BE)
+	case CH_WIDTH_320MHZ:
+		sap_sort_chl_weight_320_mhz(mac_ctx, sap_ctx, pSpectInfoParams);
+		break;
+#endif
 	case CH_WIDTH_20MHZ:
 	default:
 		/* Sorting the channels as per weights as 20MHz channels */
@@ -2216,6 +2509,18 @@ static bool sap_is_ch_non_overlap(struct sap_context *sap_ctx, uint16_t ch)
 		return true;
 
 	return false;
+}
+
+static enum phy_ch_width
+sap_acs_next_lower_bandwidth(enum phy_ch_width ch_width)
+{
+	if (ch_width <= CH_WIDTH_20MHZ ||
+	    ch_width == CH_WIDTH_5MHZ ||
+	    ch_width == CH_WIDTH_10MHZ ||
+	    ch_width >= CH_WIDTH_INVALID)
+		return CH_WIDTH_INVALID;
+
+	return wlan_reg_get_next_lower_bandwidth(ch_width);
 }
 
 uint32_t sap_select_channel(mac_handle_t mac_handle,
@@ -2311,7 +2616,13 @@ uint32_t sap_select_channel(mac_handle_t mac_handle,
 	 */
 	if (!ch_in_pcl(sap_ctx, best_chan_freq)) {
 		uint32_t cal_chan_freq, cal_chan_weight;
+
+		enum phy_ch_width pref_bw = sap_ctx->acs_cfg->ch_width;
+next_bw:
+		sap_debug("check bw %d", pref_bw);
 		for (count = 0; count < spect_info->numSpectChans; count++) {
+			struct ch_params ch_params = {0};
+
 			if (!spect_info->pSpectCh[count].valid)
 				continue;
 
@@ -2330,12 +2641,21 @@ uint32_t sap_select_channel(mac_handle_t mac_handle,
 				spect_info)
 				== SAP_CHANNEL_NOT_SELECTED)
 				continue;
-
+			ch_params.ch_width = pref_bw;
+			sap_acs_set_puncture_support(sap_ctx, &ch_params);
+			wlan_reg_set_channel_params_for_freq(
+				mac_ctx->pdev, cal_chan_freq, 0, &ch_params);
+			if (ch_params.ch_width != pref_bw)
+				continue;
 			best_chan_freq = cal_chan_freq;
-			sap_debug("Changed best freq to %d Preferred freq",
-				  best_chan_freq);
-
+			sap_debug("Changed best freq to %d Preferred freq bw %d",
+				  best_chan_freq, pref_bw);
 			break;
+		}
+		if (count == spect_info->numSpectChans) {
+			pref_bw = sap_acs_next_lower_bandwidth(pref_bw);
+			if (pref_bw != CH_WIDTH_INVALID)
+				goto next_bw;
 		}
 	}
 

@@ -1,5 +1,6 @@
 /*
  * Copyright (c) 2017-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2022 Qualcomm Innovation Center, Inc. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -242,7 +243,6 @@ error:
 	qdf_mem_free(delstareq);
 	return status;
 }
-
 #ifdef WLAN_FEATURE_11AX
 static void tdls_pe_update_peer_6ghz_capa(struct tdls_add_sta_req *addstareq,
 				struct tdls_update_peer_params *update_peer)
@@ -267,7 +267,6 @@ static void tdls_pe_update_peer_he_capa(struct tdls_add_sta_req *addstareq,
 {
 }
 #endif
-
 /**
  * tdls_pe_update_peer() - send TDLS update peer request to PE
  * @req: TDLS update peer request
@@ -845,6 +844,11 @@ QDF_STATUS tdls_process_add_peer(struct tdls_add_peer_request *req)
 		goto free_req;
 	}
 	vdev = req->vdev;
+	if (!tdls_check_is_tdls_allowed(vdev)) {
+		tdls_err("TDLS not allowed, reject add station for vdev: %d",
+			 wlan_vdev_get_id(vdev));
+		goto error;
+	}
 	psoc = wlan_vdev_get_psoc(vdev);
 	if (!psoc) {
 		tdls_err("can't get psoc");
@@ -1820,6 +1824,12 @@ QDF_STATUS tdls_process_setup_peer(struct tdls_oper_request *req)
 		tdls_err("NULL vdev object");
 		status = QDF_STATUS_E_NULL_VALUE;
 		goto freereq;
+	}
+
+	if (!tdls_check_is_tdls_allowed(vdev)) {
+		tdls_err("TDLS not allowed, Reject setup peer");
+		status = QDF_STATUS_E_INVAL;
+		goto error;
 	}
 
 	qdf_mem_zero(&peer_req, sizeof(peer_req));

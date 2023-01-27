@@ -93,9 +93,19 @@ static void lim_delete_sta_util(struct mac_context *mac_ctx, tpDeleteStaContext 
 			pe_err("Inv Del STA assocId: %d", msg->assocId);
 			return;
 		} else {
-			lim_send_disassoc_mgmt_frame(mac_ctx,
-				REASON_DISASSOC_DUE_TO_INACTIVITY,
-				stads->staAddr, session_entry, false);
+			if (stads->ocv_enabled && stads->last_ocv_done_freq !=
+			    session_entry->curr_op_freq) {
+				lim_send_deauth_mgmt_frame(
+						mac_ctx,
+						REASON_PREV_AUTH_NOT_VALID,
+						stads->staAddr,
+						session_entry, false);
+			} else {
+				lim_send_disassoc_mgmt_frame(
+					mac_ctx,
+					REASON_DISASSOC_DUE_TO_INACTIVITY,
+					stads->staAddr, session_entry, false);
+			}
 			lim_trigger_sta_deletion(mac_ctx, stads, session_entry);
 		}
 	} else {
@@ -202,17 +212,7 @@ void lim_delete_sta_context(struct mac_context *mac_ctx,
 	case HAL_DEL_STA_REASON_CODE_SA_QUERY_TIMEOUT:
 	case HAL_DEL_STA_REASON_CODE_XRETRY:
 		if (LIM_IS_STA_ROLE(session_entry) && !msg->is_tdls) {
-			if (!((session_entry->limMlmState ==
-			    eLIM_MLM_LINK_ESTABLISHED_STATE) &&
-			    (session_entry->limSmeState !=
-			    eLIM_SME_WT_DISASSOC_STATE) &&
-			    (session_entry->limSmeState !=
-			    eLIM_SME_WT_DEAUTH_STATE))) {
-				pe_err("Do not process in limMlmState %s(%x) limSmeState %s(%x)",
-				  lim_mlm_state_str(session_entry->limMlmState),
-				  session_entry->limMlmState,
-				  lim_sme_state_str(session_entry->limSmeState),
-				  session_entry->limSmeState);
+			if (!lim_is_sb_disconnect_allowed(session_entry)) {
 				qdf_mem_free(msg);
 				return;
 			}
@@ -239,6 +239,7 @@ void lim_delete_sta_context(struct mac_context *mac_ctx,
 						   session_entry->peSessionId,
 						   reason_code,
 						   eLIM_LINK_MONITORING_DEAUTH);
+			qdf_mem_zero(&ap_info, sizeof(struct reject_ap_info));
 			qdf_mem_copy(&ap_info.bssid, msg->addr2,
 				     QDF_MAC_ADDR_SIZE);
 			ap_info.reject_ap_type = DRIVER_AVOID_TYPE;
@@ -262,10 +263,7 @@ void lim_delete_sta_context(struct mac_context *mac_ctx,
 		break;
 
 	case HAL_DEL_STA_REASON_CODE_BTM_DISASSOC_IMMINENT:
-		if (session_entry->limMlmState !=
-		    eLIM_MLM_LINK_ESTABLISHED_STATE) {
-			pe_err("BTM request received in state %s",
-				lim_mlm_state_str(session_entry->limMlmState));
+		if (!lim_is_sb_disconnect_allowed(session_entry)) {
 			qdf_mem_free(msg);
 			lim_msg->bodyptr = NULL;
 			return;
@@ -357,16 +355,21 @@ lim_tear_down_link_with_ap(struct mac_context *mac, uint8_t sessionId,
 		pe_err("Session Does not exist for given sessionID");
 		return;
 	}
+
+	pe_info("Session %d Vdev %d reason code %d trigger %d",
+		pe_session->peSessionId, pe_session->vdev_id, reasonCode,
+		trigger);
+
+	/* Add the check here in case caller missed the check */
+	if (!lim_is_sb_disconnect_allowed(pe_session))
+		return;
+
 	/**
 	 * Heart beat failed for upto threshold value
 	 * and AP did not respond for Probe request.
 	 * Trigger link tear down.
 	 */
 	pe_session->pmmOffloadInfo.bcnmiss = false;
-
-	pe_info("Session %d Vdev %d reason code %d trigger %d",
-		pe_session->peSessionId, pe_session->vdev_id, reasonCode,
-		trigger);
 
 	/* Announce loss of link to Roaming algorithm */
 	/* and cleanup by sending SME_DISASSOC_REQ to SME */
@@ -427,7 +430,8 @@ lim_tear_down_link_with_ap(struct mac_context *mac, uint8_t sessionId,
 
 		if (LIM_IS_STA_ROLE(pe_session))
 			lim_post_sme_message(mac, LIM_MLM_DEAUTH_IND,
-				     (uint32_t *) &mlmDeauthInd);
+					     (uint32_t *)&mlmDeauthInd);
+
 		if (mac->mlme_cfg->gen.fatal_event_trigger)
 			cds_flush_logs(WLAN_LOG_TYPE_FATAL,
 					WLAN_LOG_INDICATOR_HOST_DRIVER,
@@ -469,9 +473,7 @@ void lim_handle_heart_beat_failure(struct mac_context *mac_ctx,
 	session->LimHBFailureStatus = false;
 
 	if (LIM_IS_STA_ROLE(session) &&
-	    (session->limMlmState == eLIM_MLM_LINK_ESTABLISHED_STATE) &&
-	    (session->limSmeState != eLIM_SME_WT_DISASSOC_STATE) &&
-	    (session->limSmeState != eLIM_SME_WT_DEAUTH_STATE)) {
+	    lim_is_sb_disconnect_allowed(session)) {
 		if (!mac_ctx->sys.gSysEnableLinkMonitorMode) {
 			goto hb_handler_fail;
 		}

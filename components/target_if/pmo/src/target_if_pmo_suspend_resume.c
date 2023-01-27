@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2017-2020 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2017-2021 The Linux Foundation. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -28,6 +28,8 @@
 #include "wmi_unified_api.h"
 #include "qdf_types.h"
 #include "pld_common.h"
+#include <cds_api.h>
+#include <cdp_txrx_cmn.h>
 
 #define TGT_WILDCARD_PDEV_ID 0x0
 
@@ -67,6 +69,9 @@ QDF_STATUS target_if_pmo_send_vdev_update_param_req(
 		break;
 	case pmo_vdev_param_forced_dtim_count:
 		param_id = WMI_VDEV_PARAM_FORCE_DTIM_CNT;
+		break;
+	case pmo_vdev_param_moddtim:
+		param_id = WMI_VDEV_PARAM_MODDTIM_CNT;
 		break;
 	default:
 		target_if_err("invalid vdev param id %d", param_id);
@@ -274,7 +279,7 @@ QDF_STATUS target_if_pmo_psoc_send_wow_enable_req(
 		return QDF_STATUS_E_INVAL;
 	}
 
-	wma_check_and_set_wake_timer(SIR_INSTALL_KEY_TIMEOUT_MS);
+	wma_check_and_set_wake_timer(INSTALL_KEY_TIMEOUT_MS);
 	return wmi_unified_wow_enable_send(wmi_handle,
 					   (struct wow_cmd_params *)param,
 					   TGT_WILDCARD_PDEV_ID);
@@ -349,6 +354,7 @@ QDF_STATUS target_if_pmo_psoc_send_host_wakeup_ind(
 		struct wlan_objmgr_psoc *psoc)
 {
 	wmi_unified_t wmi_handle;
+	bool tx_pending_ind = false;
 
 	wmi_handle = get_wmi_unified_hdl_from_psoc(psoc);
 	if (!wmi_handle) {
@@ -356,7 +362,11 @@ QDF_STATUS target_if_pmo_psoc_send_host_wakeup_ind(
 		return QDF_STATUS_E_INVAL;
 	}
 
-	return wmi_unified_host_wakeup_ind_to_fw_cmd(wmi_handle);
+	if (cdp_get_tx_inqueue(cds_get_context(QDF_MODULE_ID_SOC)))
+		tx_pending_ind = true;
+
+	return wmi_unified_host_wakeup_ind_to_fw_cmd(wmi_handle,
+						     tx_pending_ind);
 }
 #endif
 

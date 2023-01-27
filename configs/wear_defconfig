@@ -1,6 +1,5 @@
 CONFIG_HANDLE_RX_REROUTE_ERR := y
 
-$(warning " SRI 1 - wear")
 ifeq ($(CONFIG_CNSS_QCA6290), y)
 	ifeq ($(CONFIG_CNSS_EMULATION), y)
 		CONFIG_QCA_WIFI_NAPIER_EMULATION := y
@@ -10,7 +9,6 @@ ifeq ($(CONFIG_CNSS_QCA6290), y)
 	CONFIG_WLAN_FEATURE_11AX := y
 	CONFIG_WLAN_FEATURE_DFS_OFFLOAD := y
 	CONFIG_IPA3 := n
-$(warning " SRI 2 - wear")
 endif
 
 ifeq ($(CONFIG_CNSS_QCA6390), y)
@@ -29,7 +27,6 @@ ifeq ($(CONFIG_CNSS_QCA6390), y)
 	CONFIG_DIRECT_BUF_RX_ENABLE := y
 	CONFIG_WMI_DBR_SUPPORT := y
 	CONFIG_MORE_TX_DESC := y
-$(warning " SRI 3 - wear")
 endif
 
 ifeq ($(CONFIG_CNSS_QCA6490), y)
@@ -54,7 +51,6 @@ ifeq ($(CONFIG_CNSS_QCA6490), y)
 	CONFIG_WLAN_TWT_SAP_STA_COUNT := y
 	CONFIG_WLAN_TWT_SAP_PDEV_COUNT := y
 	CONFIG_DUMP_REO_QUEUE_INFO_IN_DDR :=y
-$(warning " SRI 4 - wear")
 endif
 
 ifeq ($(CONFIG_CNSS_QCA6750), y)
@@ -84,40 +80,32 @@ ifeq ($(CONFIG_CLD_HL_SDIO_CORE), y)
 ifndef CONFIG_SDIO_TRANSFER
 	CONFIG_SDIO_TRANSFER = mailbox
 endif
-$(warning " SRI 5 - wear")
 endif
 
 ifeq ($(CONFIG_QCA_WIFI_SDIO), y)
 	CONFIG_ROME_IF = sdio
-$(warning " SRI 6 - wear")
 endif
 
 ifeq ($(CONFIG_ICNSS), m)
 	CONFIG_ICNSS_MODULE := y
-$(warning " SRI 7 - wear")
 endif
 ifeq ($(CONFIG_CNSS), m)
 	CONFIG_CNSS_MODULE := y
-$(warning " SRI 8 - wear")
 endif
 ifeq ($(CONFIG_CNSS2), m)
 	CONFIG_CNSS2_MODULE := y
-$(warning " SRI 9 - wear")
 endif
 ifeq ($(CONFIG_ICNSS2), m)
 	CONFIG_ICNSS2_MODULE := y
-$(warning " SRI 10 - wear")
 endif
 ifeq ($(CONFIG_CNSS_GENL), m)
 	CONFIG_CNSS_GENL_MODULE := y
-$(warning " SRI 11 - wear")
 endif
 
 ifeq (y,$(findstring y,$(CONFIG_ICNSS) $(CONFIG_ICNSS_MODULE)))
 	CONFIG_ROME_IF = snoc
 	CONFIG_QCA_WIFI_SDIO := n
 	CONFIG_PLD_SNOC_ICNSS_FLAG := y
-$(warning " SRI 12 - wear")
 endif
 
 ifeq ($(CONFIG_LITHIUM), y)
@@ -126,7 +114,6 @@ ifeq ($(CONFIG_CNSS_QCA6750), y)
 	CONFIG_PLD_IPCI_ICNSS_FLAG := y
 endif
 else ifeq (y,$(findstring y,$(CONFIG_ICNSS2) $(CONFIG_ICNSS2_MODULE)))
-$(warning " SRI 12 - SNOC")
 	CONFIG_ROME_IF = snoc
 	CONFIG_QCA_WIFI_SDIO := n
 	CONFIG_ICNSS2_HELIUM := y
@@ -209,16 +196,14 @@ CONFIG_WLAN_FEATURE_MBSSID := y
 
 #Flag to enable Legacy Fast Roaming3(LFR3)
 ifeq (y,$(findstring y,$(CONFIG_HELIUMPLUS) $(CONFIG_LITHIUM)))
-$(warning " SRI 13 - wear")
 	CONFIG_QCACLD_WLAN_LFR3 := y
 else
-$(warning " SRI 14 - wear")
 	CONFIG_QCACLD_WLAN_LFR2 := y
 endif
 
 ifneq ($(CONFIG_MOBILE_ROUTER), y)
 #Flag to enable TDLS feature
-CONFIG_QCOM_TDLS := n
+CONFIG_QCOM_TDLS := y
 
 CONFIG_WLAN_SYSFS := y
 
@@ -294,7 +279,6 @@ CONFIG_QCACLD_FEATURE_METERING := y
 endif
 
 ifeq ($(CONFIG_HELIUMPLUS), y)
-$(warning " SRI 15 - wear")
 CONFIG_QCACLD_FEATURE_METERING := y
 endif
 
@@ -420,7 +404,6 @@ ifneq ($(CONFIG_ROME_IF),sdio)
 endif
 endif
 
-$(warning "sai in power")
 CONFIG_POWER_MANAGEMENT_OFFLOAD := y
 
 ifeq ($(CONFIG_ROME_IF), snoc)
@@ -697,7 +680,6 @@ ifeq ($(CONFIG_ROME_IF),sdio)
 endif
 
 ifeq ($(CONFIG_ROME_IF),snoc)
-$(warning " SRI 12 - SNOC2")
 	CONFIG_HIF_SNOC:= y
 endif
 
@@ -835,10 +817,10 @@ CONFIG_ATH_PCIE_ACCESS_DEBUG := n
 
 #Enable IPA offload
 ifeq ($(CONFIG_IPA), y)
-CONFIG_IPA_OFFLOAD := y
+CONFIG_IPA_OFFLOAD := n
 endif
 ifeq ($(CONFIG_IPA3), y)
-CONFIG_IPA_OFFLOAD := y
+CONFIG_IPA_OFFLOAD := n
 endif
 
 #Flag to enable SMMU S1 support
@@ -1008,7 +990,7 @@ CONFIG_CONVERGED_P2P_ENABLE := y
 CONFIG_WLAN_POLICY_MGR_ENABLE := y
 CONFIG_FEATURE_BLACKLIST_MGR := y
 CONFIG_FOURTH_CONNECTION := y
-CONFIG_SUPPORT_11AX := n
+CONFIG_SUPPORT_11AX := y
 CONFIG_HDD_INIT_WITH_RTNL_LOCK := y
 CONFIG_WLAN_CONV_SPECTRAL_ENABLE := y
 CONFIG_WLAN_SPECTRAL_ENABLE := y
@@ -1252,4 +1234,4 @@ endif
 endif
 
 #Enable Low Power Modes: Deep Sleep/Hibernate
-#CONFIG_ENABLE_LOW_POWER_MODE := y
+CONFIG_ENABLE_LOW_POWER_MODE := y
