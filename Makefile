@@ -36,8 +36,7 @@ KBUILD_OPTIONS += CONFIG_ICNSS2=m
 KBUILD_OPTIONS += CONFIG_ICNSS2_QMI=y
 KBUILD_OPTIONS += CONFIG_ICNSS2_DEBUG=y
 KBUILD_OPTIONS += KERNEL_SUPPORTS_NESTED_COMPOSITES=n
-KBUILD_OPTIONS += KBUILD_EXTRA_SYMBOLS=../../../out/msm-kernel-monaco-consolidate/private/msm-qcom-c
-w-modules/wlan/Module.symvers
+KBUILD_OPTIONS += KBUILD_EXTRA_SYMBOLS=../../../out/msm-kernel-monaco-consolidate/private/msm-qcom-cw-modules/wlan/Module.symvers
 endif
 
 all:
