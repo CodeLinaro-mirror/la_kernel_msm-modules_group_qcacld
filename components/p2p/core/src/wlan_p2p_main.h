@@ -1,5 +1,6 @@
 /*
  * Copyright (c) 2017-2020 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2021 Qualcomm Innovation Center, Inc. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -189,6 +190,16 @@ enum p2p_connection_status {
 	P2P_CLIENT_CONNECTING_STATE_2,
 	P2P_CLIENT_COMPLETED_STATE
 };
+
+/**
+ * p2p_status_update() - Update p2p connection status
+ * @p2p_soc_obj: p2p priv object
+ * @status: p2p connection status
+ *
+ * Return: void
+ */
+void p2p_status_update(struct p2p_soc_priv_obj *p2p_soc_obj,
+		       enum p2p_connection_status status);
 #endif
 
 /**
@@ -199,11 +210,13 @@ enum p2p_connection_status {
  * @p2p_device_addr_admin:          enable/disable to derive the P2P
  *                                  MAC address from the primary MAC address
  * @skip_dfs_channel_p2p_search:    skip DFS Channel in case of P2P Search
+ * @is_random_seq_num_enabled:      Flag to generate random sequence numbers
  */
 struct p2p_param {
 	uint32_t go_keepalive_period;
 	uint32_t go_link_monitor_period;
 	bool p2p_device_addr_admin;
+	bool is_random_seq_num_enabled;
 };
 
 /**
@@ -319,6 +332,8 @@ struct p2p_set_mac_filter_req {
  * @random_mac_lock:    lock for random_mac list
  * @random_mac:         active random mac filter lists
  * @pending_req:        pending set mac filter request.
+ * @prev_action_frame_addr2: Address2 field (TA) of the last transmitted
+ *                           action frame.
  */
 struct p2p_vdev_priv_obj {
 	struct   wlan_objmgr_vdev *vdev;
@@ -330,6 +345,7 @@ struct p2p_vdev_priv_obj {
 	qdf_spinlock_t random_mac_lock;
 	struct action_frame_random_mac random_mac[MAX_RANDOM_MAC_ADDRS];
 	struct p2p_set_mac_filter_req pending_req;
+	uint8_t prev_action_frame_addr2[QDF_MAC_ADDR_SIZE];
 };
 
 /**
@@ -584,4 +600,22 @@ static inline QDF_STATUS p2p_status_stop_bss(struct wlan_objmgr_vdev *vdev)
 	return QDF_STATUS_SUCCESS;
 }
 #endif /* WLAN_FEATURE_P2P_DEBUG */
+#ifdef WLAN_FEATURE_P2P_P2P_STA
+/**
+ * p2p_check_and_force_scc_go_plus_go() - Check and do force scc for
+ * go plus go
+ * @psoc: psoc object
+ * @vdev: vdev object
+ *
+ * This function checks whether force scc is enabled or not. If it
+ * is enabled then it will do force scc to remaining p2p go vdev if
+ * user has initiated CSA to current vdev.
+ *
+ * Return: status
+ */
+
+QDF_STATUS
+p2p_check_and_force_scc_go_plus_go(struct wlan_objmgr_psoc *psoc,
+				   struct wlan_objmgr_vdev *vdev);
+#endif /* WLAN_FEATURE_P2P_P2P_STA */
 #endif /* _WLAN_P2P_MAIN_H_ */

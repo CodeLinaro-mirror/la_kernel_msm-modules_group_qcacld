@@ -37,6 +37,7 @@
 #endif
 #endif
 #endif
+
 #include "pld_internal.h"
 
 #ifndef CONFIG_PLD_SNOC_ICNSS
@@ -165,12 +166,6 @@ static inline int pld_snoc_is_fw_down(struct device *dev)
 {
 	return 0;
 }
-
-static inline int pld_snoc_is_low_power_mode(struct device *dev)
-{
-	return 0;
-}
-
 static inline int pld_snoc_set_fw_log_mode(struct device *dev, u8 fw_log_mode)
 {
 	return 0;
@@ -350,18 +345,6 @@ static inline int pld_snoc_is_fw_down(struct device *dev)
 {
 	return icnss_is_fw_down();
 }
-
-#ifdef CONFIG_ENABLE_LOW_POWER_MODE
-static inline int pld_snoc_is_low_power_mode(struct device *dev)
-{
-	return icnss_is_low_power();
-}
-#else
-static inline int pld_snoc_is_low_power_mode(struct device *dev)
-{
-	return 0;
-}
-#endif
 
 static inline int pld_snoc_is_qmi_disable(struct device *dev)
 {

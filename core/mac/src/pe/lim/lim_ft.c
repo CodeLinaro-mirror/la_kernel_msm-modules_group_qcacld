@@ -1,5 +1,6 @@
 /*
  * Copyright (c) 2012-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2021-2022 Qualcomm Innovation Center, Inc. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -39,6 +40,7 @@
 #include <lim_security_utils.h>
 #include "wmm_apsd.h"
 #include "wma.h"
+#include "wlan_cmn.h"
 
 /*--------------------------------------------------------------------------
    Initialize the FT variables.
@@ -161,9 +163,8 @@ void lim_ft_prepare_add_bss_req(struct mac_context *mac,
 		(uint8_t) pBeaconStruct->capabilityInfo.shortSlotTime;
 	pAddBssParams->llbCoexist =
 		(uint8_t) ft_session->beaconParams.llbCoexist;
-#ifdef WLAN_FEATURE_11W
 	pAddBssParams->rmfEnabled = ft_session->limRmfEnabled;
-#endif
+
 	/* Use the advertised capabilities from the received beacon/PR */
 	if (IS_DOT11_MODE_HT(ft_session->dot11mode) &&
 	    (pBeaconStruct->HTCaps.present)) {
@@ -221,6 +222,12 @@ void lim_ft_prepare_add_bss_req(struct mac_context *mac,
 		lim_add_bss_he_cfg(pAddBssParams, ft_session);
 	}
 
+	if (lim_is_session_eht_capable(ft_session) &&
+	    pBeaconStruct->eht_cap.present) {
+		lim_update_bss_eht_capable(mac, pAddBssParams);
+		lim_add_bss_eht_cfg(pAddBssParams, ft_session);
+	}
+
 	pe_debug("SIR_HAL_ADD_BSS_REQ with frequency: %d, width: %d",
 		 bssDescription->chan_freq, pAddBssParams->ch_width);
 
@@ -240,10 +247,8 @@ void lim_ft_prepare_add_bss_req(struct mac_context *mac,
 		pAddBssParams->staContext.updateSta = false;
 		pAddBssParams->staContext.encryptType =
 			ft_session->encryptType;
-#ifdef WLAN_FEATURE_11W
 		pAddBssParams->staContext.rmfEnabled =
 			ft_session->limRmfEnabled;
-#endif
 
 		if (IS_DOT11_MODE_HT(ft_session->dot11mode) &&
 		    (pBeaconStruct->HTCaps.present)) {
@@ -264,6 +269,12 @@ void lim_ft_prepare_add_bss_req(struct mac_context *mac,
 				pBeaconStruct->he_cap.present)
 				lim_intersect_ap_he_caps(ft_session,
 					pAddBssParams, pBeaconStruct, NULL);
+
+			if (lim_is_session_eht_capable(ft_session) &&
+			    pBeaconStruct->eht_cap.present)
+				lim_intersect_ap_eht_caps(ft_session,
+							  pAddBssParams,
+							  pBeaconStruct, NULL);
 
 			pAddBssParams->staContext.mimoPS =
 				(tSirMacHTMIMOPowerSaveState) pBeaconStruct->HTCaps.
@@ -304,18 +315,17 @@ void lim_ft_prepare_add_bss_req(struct mac_context *mac,
 					   pBeaconStruct->HTCaps.supportedMCSSet,
 					   false, ft_session,
 					   &pBeaconStruct->VHTCaps,
-					   &pBeaconStruct->he_cap, NULL,
+					   &pBeaconStruct->he_cap,
+					   &pBeaconStruct->eht_cap, NULL,
 					   bssDescription);
 	}
 
 	pAddBssParams->maxTxPower = ft_session->maxTxPower;
 
-#ifdef WLAN_FEATURE_11W
 	if (ft_session->limRmfEnabled) {
 		pAddBssParams->rmfEnabled = 1;
 		pAddBssParams->staContext.rmfEnabled = 1;
 	}
-#endif
 	pAddBssParams->staContext.sessionId = ft_session->peSessionId;
 	pAddBssParams->staContext.smesessionId = ft_session->smeSessionId;
 
@@ -358,6 +368,11 @@ static uint8_t lim_convert_phymode_to_dot11mode(enum wlan_phymode phymode)
 
 	if (IS_WLAN_PHYMODE_HT(phymode))
 		return MLME_DOT11_MODE_11N;
+
+#ifdef WLAN_FEATURE_11BE
+	if (IS_WLAN_PHYMODE_EHT(phymode))
+		return MLME_DOT11_MODE_11BE;
+#endif
 
 	if (phymode == WLAN_PHYMODE_11G)
 		return MLME_DOT11_MODE_11G;
@@ -456,7 +471,7 @@ static void lim_fill_dot11mode(struct mac_context *mac_ctx,
 			       enum wlan_phymode bss_phymode)
 {
 	if (pe_session->ftPEContext.pFTPreAuthReq &&
-	    !csr_is_roam_offload_enabled(mac_ctx)) {
+	    !wlan_is_roam_offload_enabled(mac_ctx->mlme_cfg->lfr)) {
 		ft_session->dot11mode =
 			pe_session->ftPEContext.pFTPreAuthReq->dot11mode;
 		return;
@@ -537,6 +552,12 @@ void lim_fill_ft_session(struct mac_context *mac,
 			lim_get_ielen_from_bss_description(pbssDescription),
 			pBeaconStruct);
 
+	qdf_mem_zero(&ft_session->wmm_params, sizeof(tDot11fIEWMMParams));
+	if (pBeaconStruct->wmm_params.present)
+		qdf_mem_copy(&ft_session->wmm_params,
+			     &pBeaconStruct->wmm_params,
+			     sizeof(tDot11fIEWMMParams));
+
 	ft_session->rateSet.numRates =
 		pBeaconStruct->supportedRates.numRates;
 	qdf_mem_copy(ft_session->rateSet.rate,
@@ -575,6 +596,10 @@ void lim_fill_ft_session(struct mac_context *mac,
 	if (IS_DOT11_MODE_HE(ft_session->dot11mode) &&
 	    pBeaconStruct->he_cap.present)
 		lim_update_session_he_capable(mac, ft_session);
+
+	if (IS_DOT11_MODE_EHT(ft_session->dot11mode) &&
+	    pBeaconStruct->eht_cap.present)
+		lim_update_session_eht_capable(mac, ft_session);
 
 	/* Assign default configured nss value in the new session */
 	if (!wlan_reg_is_24ghz_ch_freq(ft_session->curr_op_freq))
@@ -732,13 +757,9 @@ void lim_fill_ft_session(struct mac_context *mac,
 				ft_session->limSmeState));
 	}
 	ft_session->encryptType = pe_session->encryptType;
-#ifdef WLAN_FEATURE_11W
 	ft_session->limRmfEnabled = pe_session->limRmfEnabled;
-#endif
-	if ((ft_session->limRFBand == REG_BAND_2G) &&
-		(ft_session->htSupportedChannelWidthSet ==
-		eHT_CHANNEL_WIDTH_40MHZ))
-		lim_init_obss_params(mac, ft_session);
+	/* Load default OBSS parameters to session entry */
+	lim_init_obss_params(mac, ft_session);
 
 	ft_session->enableHtSmps = pe_session->enableHtSmps;
 	ft_session->htSmpsvalue = pe_session->htSmpsvalue;

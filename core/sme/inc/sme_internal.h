@@ -1,5 +1,6 @@
 /*
  * Copyright (c) 2011-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2021-2022 Qualcomm Innovation Center, Inc. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -39,7 +40,7 @@
 #include "wmi_unified.h"
 #include "wmi_unified_param.h"
 
-struct twt_add_dialog_complete_event;
+struct wma_twt_add_dialog_complete_event;
 struct wmi_twt_add_dialog_complete_event_param;
 struct wmi_twt_enable_complete_event_param;
 /*--------------------------------------------------------------------------
@@ -168,7 +169,7 @@ typedef void (*twt_disable_cb)(hdd_handle_t hdd_handle);
  */
 typedef
 void (*twt_add_dialog_cb)(struct wlan_objmgr_psoc *psoc,
-			  struct twt_add_dialog_complete_event *add_dialog_evt,
+			  struct wma_twt_add_dialog_complete_event *add_dialog_evt,
 			  bool renego_fail);
 
 /**
@@ -242,7 +243,7 @@ struct twt_callbacks {
 			      struct wmi_twt_enable_complete_event_param *params);
 	void (*twt_disable_cb)(hdd_handle_t hdd_handle);
 	void (*twt_add_dialog_cb)(struct wlan_objmgr_psoc *psoc,
-				  struct twt_add_dialog_complete_event *add_dialog_event,
+				  struct wma_twt_add_dialog_complete_event *add_dialog_event,
 				  bool renego);
 	void (*twt_del_dialog_cb)(struct wlan_objmgr_psoc *psoc,
 				  struct wmi_twt_del_dialog_complete_event_param *params);
@@ -394,9 +395,6 @@ struct sme_context {
 	void **sme_cmd_buf_addr;
 	tDblLinkList sme_cmd_freelist;    /* preallocated roam cmd list */
 	enum QDF_OPMODE curr_device_mode;
-#ifdef FEATURE_WLAN_DIAG_SUPPORT_CSR
-	host_event_wlan_status_payload_type eventPayload;
-#endif
 	void *ll_stats_context;
 	link_layer_stats_cb link_layer_stats_cb;
 	void (*link_layer_stats_ext_cb)(hdd_handle_t callback_ctx,
@@ -506,6 +504,15 @@ struct sme_context {
 			 uint8_t vdev_id);
 	uint8_t oem_data_vdev_id;
 #endif
+
+	void (*ssr_on_pagefault_cb)(void);
+
+#ifdef MULTI_CLIENT_LL_SUPPORT
+	void (*latency_level_event_handler_cb)
+			(const struct latency_level_data *event_data,
+			 uint8_t vdev_id);
+#endif
+
 	sme_get_raom_scan_ch_callback roam_scan_ch_callback;
 	void *roam_scan_ch_get_context;
 #ifdef FEATURE_MONITOR_MODE_SUPPORT
@@ -515,8 +522,8 @@ struct sme_context {
 	void (*beacon_latency_event_cb)(uint32_t latency_level);
 #endif
 #ifdef WLAN_FEATURE_ROAM_OFFLOAD
-	void (*roam_rt_stats_cb)(hdd_handle_t hdd_handle,
-				 struct mlme_roam_debug_info *roam_stats);
+	void (*roam_rt_stats_cb)(hdd_handle_t hdd_handle, uint8_t idx,
+				 struct roam_stats_event *roam_stats);
 #endif
 };
 

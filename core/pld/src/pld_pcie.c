@@ -1,5 +1,6 @@
 /*
- * Copyright (c) 2016-2020 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2016-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2021-2022 Qualcomm Innovation Center, Inc. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -23,7 +24,11 @@
 #include <linux/slab.h>
 
 #ifdef CONFIG_PLD_PCIE_CNSS
+#ifdef CONFIG_CNSS_OUT_OF_TREE
+#include "cnss2.h"
+#else
 #include <net/cnss2.h>
+#endif
 #endif
 
 #include "pld_internal.h"
@@ -36,6 +41,12 @@
 #define CE_COUNT_MAX 12
 #else
 #define CE_COUNT_MAX 8
+#endif
+
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0))
+#ifndef CHIP_VERSION
+#define CHIP_VERSION CNSS_CHIP_VER_ANY
+#endif
 #endif
 
 /**
@@ -266,6 +277,33 @@ out:
 	return;
 }
 
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 19, 0))
+/**
+ * pld_bus_event_type_convert() - Convert enum cnss_bus_event_type
+ *		to enum pld_bus_event
+ * @etype: enum cnss_bus_event_type value
+ *
+ * This function will convert enum cnss_bus_event_type to
+ * enum pld_bus_event.
+ *
+ * Return: enum pld_bus_event
+ */
+static inline
+enum pld_bus_event pld_bus_event_type_convert(enum cnss_bus_event_type etype)
+{
+	enum pld_bus_event pld_etype = PLD_BUS_EVENT_INVALID;
+
+	switch (etype) {
+	case BUS_EVENT_PCI_LINK_DOWN:
+		pld_etype = PLD_BUS_EVENT_PCIE_LINK_DOWN;
+		break;
+	default:
+		break;
+	}
+
+	return pld_etype;
+}
+
 /**
  * pld_pcie_update_event() - update wlan driver status callback function
  * @pdev: PCIE device
@@ -274,9 +312,8 @@ out:
  * This function will be called when platform driver wants to update wlan
  * driver's status.
  *
- * Return: void
+ * Return: 0 for success, non zero for error code
  */
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 19, 0))
 static int pld_pcie_update_event(struct pci_dev *pdev,
 				 struct cnss_uevent_data *uevent_data)
 {
@@ -299,14 +336,28 @@ static int pld_pcie_update_event(struct pci_dev *pdev,
 		data.hang_data.hang_event_data_len =
 					hang_event->hang_event_data_len;
 		break;
+	case CNSS_BUS_EVENT:
+	{
+		struct cnss_bus_event *bus_evt = uevent_data->data;
+
+		if (!bus_evt)
+			return -EINVAL;
+
+		data.uevent = PLD_BUS_EVENT;
+
+		/* Process uevent_data->data if any */
+		data.bus_data.etype =
+			pld_bus_event_type_convert(bus_evt->etype);
+		data.bus_data.event_data = bus_evt->event_data;
+		break;
+	}
 	default:
-		goto out;
+		return 0;
 	}
 
 	if (pld_context->ops->uevent)
 		pld_context->ops->uevent(&pdev->dev, &data);
 
-out:
 	return 0;
 }
 #endif
@@ -588,6 +639,8 @@ static struct pci_device_id pld_pcie_id_table[] = {
 	{ 0x17cb, 0x1101, PCI_ANY_ID, PCI_ANY_ID },
 #elif defined(QCA_WIFI_QCA6490)
 	{ 0x17cb, 0x1103, PCI_ANY_ID, PCI_ANY_ID },
+#elif defined(QCA_WIFI_KIWI)
+	{ 0x17cb, 0x1107, PCI_ANY_ID, PCI_ANY_ID },
 #elif defined(QCN7605_SUPPORT)
 	{ 0x17cb, 0x1102, PCI_ANY_ID, PCI_ANY_ID },
 #else
@@ -611,6 +664,35 @@ struct cnss_wlan_runtime_ops runtime_pm_ops = {
 	.runtime_suspend = pld_pcie_runtime_suspend,
 	.runtime_resume = pld_pcie_runtime_resume,
 };
+#endif
+
+#ifdef FEATURE_WLAN_FULL_POWER_DOWN_SUPPORT
+static enum cnss_suspend_mode pld_pcie_suspend_mode = CNSS_SUSPEND_LEGACY;
+
+int pld_pcie_set_suspend_mode(enum pld_suspend_mode mode)
+{
+	struct pld_context *pld_ctx =  pld_get_global_context();
+	enum cnss_suspend_mode suspend_mode;
+
+	if (!pld_ctx)
+		return -ENOMEM;
+
+	switch (pld_ctx->suspend_mode) {
+	case PLD_SUSPEND:
+		suspend_mode = CNSS_SUSPEND_LEGACY;
+		break;
+	case PLD_FULL_POWER_DOWN:
+		suspend_mode = CNSS_SUSPEND_POWER_DOWN;
+		break;
+	default:
+		suspend_mode = CNSS_SUSPEND_LEGACY;
+		break;
+	}
+
+	pld_pcie_suspend_mode = suspend_mode;
+
+	return 0;
+}
 #endif
 
 struct cnss_wlan_driver pld_pcie_ops = {
@@ -639,6 +721,12 @@ struct cnss_wlan_driver pld_pcie_ops = {
 #endif
 #ifdef FEATURE_GET_DRIVER_MODE
 	.get_driver_mode  = pld_pcie_get_mode,
+#endif
+#ifdef FEATURE_WLAN_FULL_POWER_DOWN_SUPPORT
+	.suspend_mode = &pld_pcie_suspend_mode,
+#endif
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0))
+	.chip_version = CHIP_VERSION,
 #endif
 };
 
@@ -864,7 +952,7 @@ int pld_pcie_get_platform_cap(struct device *dev, struct pld_platform_cap *cap)
  */
 int pld_pcie_get_soc_info(struct device *dev, struct pld_soc_info *info)
 {
-	int ret = 0;
+	int ret = 0, i;
 	struct cnss_soc_info cnss_info = {0};
 
 	if (!info)
@@ -891,6 +979,12 @@ int pld_pcie_get_soc_info(struct device *dev, struct pld_soc_info *info)
 		cnss_info.device_version.major_version;
 	info->device_version.minor_version =
 		cnss_info.device_version.minor_version;
+	for (i = 0; i < PLD_MAX_DEV_MEM_NUM; i++) {
+		info->dev_mem_info[i].start = cnss_info.dev_mem_info[i].start;
+		info->dev_mem_info[i].size = cnss_info.dev_mem_info[i].size;
+	}
+	strlcpy(info->fw_build_id, cnss_info.fw_build_id,
+		sizeof(info->fw_build_id));
 
 	return 0;
 }
@@ -940,5 +1034,30 @@ void pld_pcie_device_self_recovery(struct device *dev,
 	}
 	cnss_self_recovery(dev, cnss_reason);
 }
+
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0))
+int pld_pcie_set_wfc_mode(struct device *dev,
+			  enum pld_wfc_mode wfc_mode)
+{
+	struct cnss_wfc_cfg cfg;
+	int ret;
+
+	switch (wfc_mode) {
+	case PLD_WFC_MODE_OFF:
+		cfg.mode = CNSS_WFC_MODE_OFF;
+		break;
+	case PLD_WFC_MODE_ON:
+		cfg.mode = CNSS_WFC_MODE_ON;
+		break;
+	default:
+		ret = -EINVAL;
+		goto out;
+	}
+
+	ret = cnss_set_wfc_mode(dev, cfg);
+out:
+	return ret;
+}
+#endif
 #endif
 #endif

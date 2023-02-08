@@ -1,5 +1,6 @@
 /*
- * Copyright (c) 2011-2020 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2011-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2022 Qualcomm Innovation Center, Inc. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -101,6 +102,7 @@
 #define SIR_MAC_BA_DEFAULT_BUFF_SIZE    64
 
 #define MAX_BA_BUFF_SIZE    256
+#define MAX_EHT_BA_BUFF_SIZE 1024
 
 #ifdef ANI_SUPPORT_11H
 #define SIR_MAC_BASIC_MEASUREMENT_TYPE         0
@@ -134,6 +136,7 @@
 /* block acknowledgment action frame types */
 #define SIR_MAC_ACTION_VENDOR_SPECIFIC 9
 #define SIR_MAC_ACTION_VENDOR_SPECIFIC_CATEGORY     0x7F
+#define SIR_MAC_PROT_ACTION_VENDOR_SPECIFIC_CATEGORY 0x7E
 #define SIR_MAC_ACTION_P2P_SUBTYPE_PRESENCE_RSP     2
 
 /* Public Action for 20/40 BSS Coexistence */
@@ -345,9 +348,11 @@
 #define SIR_MAC_BAD_HTC_HE_VENDOR_OUI2             "\x00\x50\xF2\x12"
 #define SIR_MAC_BAD_HTC_HE_VENDOR_OUI_LEN         4
 
-/* Maximum allowable size of a beacon and probe rsp frame */
-#define SIR_MAX_BEACON_SIZE    512
+/* Maximum allowable size of a beacon,probe rsp and fils discovery frame */
+#define SIR_MAX_BEACON_SIZE     512
 #define SIR_MAX_PROBE_RESP_SIZE 512
+#define SIR_MAX_FD_TMPL_SIZE    512
+
 
 /* / Frame control field format (2 bytes) */
 typedef struct sSirMacFrameCtl {
@@ -491,7 +496,7 @@ typedef struct sSirMacCapabilityInfo {
 	uint16_t qos:1;
 	uint16_t spectrumMgt:1;
 	uint16_t channelAgility:1;
-	uint16_t pbcc:1;
+	uint16_t criticalUpdateFlag:1;
 	uint16_t shortPreamble:1;
 	uint16_t privacy:1;
 	uint16_t cfPollReq:1;
@@ -505,7 +510,7 @@ typedef struct sSirMacCapabilityInfo {
 	uint16_t cfPollReq:1;
 	uint16_t privacy:1;
 	uint16_t shortPreamble:1;
-	uint16_t pbcc:1;
+	uint16_t criticalUpdateFlag:1;
 	uint16_t channelAgility:1;
 	uint16_t spectrumMgt:1;
 	uint16_t qos:1;
@@ -538,7 +543,7 @@ typedef struct sSirMacTim {
 /* The parser assume this to be at least 12 */
 typedef struct sSirMacRateSet {
 	uint8_t numRates;
-	uint8_t rate[WLAN_SUPPORTED_RATES_IE_MAX_LEN];
+	uint8_t rate[SIR_MAC_MAX_NUMBER_OF_RATES];
 } qdf_packed tSirMacRateSet;
 
 /** struct merged_mac_rate_set - merged mac rate set
@@ -862,12 +867,6 @@ typedef struct sSirMacCfParamSetIE {
 	tSirMacCfParamSet cfParams;
 } qdf_packed tSirMacCfParamSetIE;
 
-typedef struct sSirMacChanInfo {
-	uint32_t first_freq;
-	uint8_t numChannels;
-	int8_t maxTxPower;
-} qdf_packed tSirMacChanInfo;
-
 typedef struct sSirMacNonErpPresentIE {
 	uint8_t type;
 	uint8_t length;
@@ -1029,6 +1028,9 @@ typedef enum eSirMacHTChannelWidth {
 	eHT_CHANNEL_WIDTH_80MHZ = 2,
 	eHT_CHANNEL_WIDTH_160MHZ = 3,
 	eHT_CHANNEL_WIDTH_80P80MHZ = 4,
+#ifdef WLAN_FEATURE_11BE
+	eHT_CHANNEL_WIDTH_320MHZ = 5,
+#endif
 	eHT_MAX_CHANNEL_WIDTH
 } tSirMacHTChannelWidth;
 
@@ -1262,6 +1264,7 @@ typedef struct sSirMacAuthFrameBody {
 	uint8_t wrapped_data[SIR_FILS_WRAPPED_DATA_MAX_SIZE];
 	uint8_t nonce[SIR_FILS_NONCE_LENGTH];
 #endif
+	bool is_mlo_ie_present;
 } qdf_packed tSirMacAuthFrameBody, *tpSirMacAuthFrameBody;
 
 /* / Common header for all action frames */

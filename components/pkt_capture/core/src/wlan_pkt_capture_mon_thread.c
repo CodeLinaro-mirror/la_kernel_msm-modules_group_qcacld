@@ -1,6 +1,5 @@
 /*
- * Copyright (c) 2020 The Linux Foundation. All rights reserved.
- * Copyright (c) 2022 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) 2021 The Linux Foundation. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -60,7 +59,7 @@ void pkt_capture_mon(struct pkt_capture_cb_context *cb_ctx, qdf_nbuf_t msdu,
 	 */
 	if ((type == IEEE80211_FC0_TYPE_MGT) &&
 	    (sub_type == MGMT_SUBTYPE_AUTH)) {
-		uint8_t chan = wlan_freq_to_chan(ch_freq);
+		uint8_t chan = wlan_reg_freq_to_chan(pdev, ch_freq);
 
 		auth = (tSirMacAuthFrameBody *)(qdf_nbuf_data(msdu) + rtlen +
 			sizeof(tSirMacMgmtHdr));
@@ -88,7 +87,7 @@ void pkt_capture_mon(struct pkt_capture_cb_context *cb_ctx, qdf_nbuf_t msdu,
 	if ((type == IEEE80211_FC0_TYPE_MGT) &&
 	    ((sub_type == MGMT_SUBTYPE_ASSOC_RESP) ||
 	    (sub_type == MGMT_SUBTYPE_REASSOC_RESP))) {
-		if (qdf_nbuf_len(msdu) < (rtlen + sizeof(tSirMacMgmtHdr) +
+		if(qdf_nbuf_len(msdu) < (rtlen + sizeof(tSirMacMgmtHdr) +
 		   SIR_MAC_ASSOC_RSP_STATUS_CODE_OFFSET)) {
 			pkt_capture_err("Packet length is less than expected");
 			qdf_nbuf_free(msdu);
@@ -104,7 +103,6 @@ void pkt_capture_mon(struct pkt_capture_cb_context *cb_ctx, qdf_nbuf_t msdu,
 			vdev_priv->curr_freq = ch_freq;
 		} else {
 			uint8_t chan_num;
-
 			chan_num = wlan_reg_freq_to_chan(pdev,
 							 vdev_priv->last_freq);
 

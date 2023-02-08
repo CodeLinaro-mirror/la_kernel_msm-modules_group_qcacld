@@ -1,6 +1,6 @@
 /*
  * Copyright (c) 2016-2021 The Linux Foundation. All rights reserved.
- * Copyright (c) 2022 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) 2021-2022 Qualcomm Innovation Center, Inc. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -37,6 +37,7 @@
 #include "wlan_objmgr_vdev_obj.h"
 #include "qdf_platform.h"
 #include "wlan_osif_request_manager.h"
+#include "wlan_p2p_api.h"
 
 QDF_STATUS nan_set_discovery_state(struct wlan_objmgr_psoc *psoc,
 				   enum nan_disc_state new_state)
@@ -464,7 +465,9 @@ ndi_remove_and_update_primary_connection(struct wlan_objmgr_psoc *psoc,
 		policy_mgr_check_n_start_opportunistic_timer(psoc);
 	}
 
-	wlan_objmgr_peer_release_ref(peer, WLAN_NAN_ID);
+	if (peer)
+		wlan_objmgr_peer_release_ref(peer, WLAN_NAN_ID);
+
 	return QDF_STATUS_SUCCESS;
 }
 
@@ -1115,7 +1118,8 @@ bool nan_is_enable_allowed(struct wlan_objmgr_psoc *psoc, uint32_t nan_ch_freq)
 	return (NAN_DISC_DISABLED == nan_get_discovery_state(psoc) &&
 		ucfg_is_nan_conc_control_supported(psoc) &&
 		policy_mgr_allow_concurrency(psoc, PM_NAN_DISC_MODE,
-					     nan_ch_freq, HW_MODE_20_MHZ));
+					     nan_ch_freq, HW_MODE_20_MHZ,
+					     0));
 }
 
 bool nan_is_disc_active(struct wlan_objmgr_psoc *psoc)
@@ -1179,10 +1183,11 @@ pre_enable_failure:
 	return status;
 }
 
-QDF_STATUS nan_discovery_pre_enable(struct wlan_objmgr_psoc *psoc,
+QDF_STATUS nan_discovery_pre_enable(struct wlan_objmgr_pdev *pdev,
 				    uint32_t nan_ch_freq)
 {
 	QDF_STATUS status = QDF_STATUS_E_INVAL;
+	struct wlan_objmgr_psoc *psoc = wlan_pdev_get_psoc(pdev);
 
 	status = nan_set_discovery_state(psoc, NAN_DISC_ENABLE_IN_PROGRESS);
 
@@ -1199,6 +1204,8 @@ QDF_STATUS nan_discovery_pre_enable(struct wlan_objmgr_psoc *psoc,
 		status = QDF_STATUS_E_INVAL;
 		goto pre_enable_failure;
 	}
+
+	wlan_p2p_abort_scan(pdev);
 
 	if (policy_mgr_is_hw_dbs_capable(psoc)) {
 		status = nan_set_hw_mode(psoc, nan_ch_freq);

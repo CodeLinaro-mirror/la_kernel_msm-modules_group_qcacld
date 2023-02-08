@@ -1,5 +1,6 @@
 /*
- * Copyright (c) 2017-2020 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2017-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2021-2022 Qualcomm Innovation Center, Inc. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -38,10 +39,13 @@ void pmo_register_wow_wakeup_events(struct wlan_objmgr_vdev *vdev)
 	enum QDF_OPMODE  vdev_opmode;
 	struct pmo_psoc_priv_obj *psoc_ctx;
 	pmo_is_device_in_low_pwr_mode is_low_pwr_mode;
+	struct pmo_vdev_priv_obj *vdev_ctx;
 
 	vdev_opmode = pmo_get_vdev_opmode(vdev);
 	vdev_id = pmo_vdev_get_id(vdev);
 	pmo_debug("vdev_opmode %d vdev_id %d", vdev_opmode, vdev_id);
+
+	vdev_ctx = pmo_vdev_get_priv(vdev);
 
 	switch (vdev_opmode) {
 	case QDF_STA_MODE:
@@ -65,10 +69,18 @@ void pmo_register_wow_wakeup_events(struct wlan_objmgr_vdev *vdev)
 	case QDF_OCB_MODE:
 	case QDF_MONITOR_MODE:
 		pmo_set_sta_wow_bitmask(event_bitmap, PMO_WOW_MAX_EVENT_BM_LEN);
+		if (vdev_ctx->magic_ptrn_enable)
+			pmo_set_wow_event_bitmap(WOW_MAGIC_PKT_RECVD_EVENT,
+						 PMO_WOW_MAX_EVENT_BM_LEN,
+						 event_bitmap);
 		break;
 
 	case QDF_IBSS_MODE:
 		pmo_set_sta_wow_bitmask(event_bitmap, PMO_WOW_MAX_EVENT_BM_LEN);
+		if (vdev_ctx->magic_ptrn_enable)
+			pmo_set_wow_event_bitmap(WOW_MAGIC_PKT_RECVD_EVENT,
+						 PMO_WOW_MAX_EVENT_BM_LEN,
+						 event_bitmap);
 		pmo_set_wow_event_bitmap(WOW_BEACON_EVENT,
 					 PMO_WOW_MAX_EVENT_BM_LEN,
 					 event_bitmap);
@@ -243,6 +255,7 @@ static QDF_STATUS pmo_configure_wow_sta(struct wlan_objmgr_vdev *vdev)
 	uint8_t mac_mask[QDF_MAC_ADDR_SIZE];
 	QDF_STATUS ret = QDF_STATUS_SUCCESS;
 	struct pmo_vdev_priv_obj *vdev_ctx;
+	struct qdf_mac_addr *mld_addr;
 
 	vdev_ctx = pmo_vdev_get_priv(vdev);
 
@@ -260,6 +273,21 @@ static QDF_STATUS pmo_configure_wow_sta(struct wlan_objmgr_vdev *vdev)
 	if (ret != QDF_STATUS_SUCCESS) {
 		pmo_err("Failed to add WOW unicast pattern ret %d", ret);
 		return ret;
+	}
+
+	mld_addr = (struct qdf_mac_addr *)wlan_vdev_mlme_get_mldaddr(vdev);
+	if (!qdf_is_macaddr_zero(mld_addr)) {
+		ret = pmo_tgt_send_wow_patterns_to_fw(
+			vdev,
+			pmo_get_and_increment_wow_default_ptrn(vdev_ctx),
+			(uint8_t *)mld_addr,
+			QDF_MAC_ADDR_SIZE, 0, mac_mask,
+			QDF_MAC_ADDR_SIZE, false);
+		if (QDF_IS_STATUS_ERROR(ret)) {
+			pmo_err("Failed to add WOW MLD unicast pattern ret %d",
+				ret);
+			return ret;
+		}
 	}
 
 	ret = pmo_configure_ssdp(vdev);
@@ -358,6 +386,19 @@ void pmo_register_wow_default_patterns(struct wlan_objmgr_vdev *vdev)
 
 }
 
+#ifdef CONFIG_LITHIUM
+static void
+set_action_id_drop_pattern_for_block_ack(uint32_t *action_category_map)
+{
+	action_category_map[0] |= 1 << PMO_MAC_ACTION_BLKACK;
+}
+#else
+static inline void
+set_action_id_drop_pattern_for_block_ack(uint32_t *action_category_map)
+{
+}
+#endif
+
 /**
  * set_action_id_drop_pattern_for_spec_mgmt() - Set action id of action
  * frames for spectrum mgmt frames to be droppped in fw.
@@ -388,50 +429,58 @@ QDF_STATUS
 pmo_register_action_frame_patterns(struct wlan_objmgr_vdev *vdev,
 				   enum qdf_suspend_type suspend_type)
 {
-
-	struct pmo_action_wakeup_set_params cmd = {0};
+	struct pmo_action_wakeup_set_params *cmd;
 	int i = 0;
 	QDF_STATUS status = QDF_STATUS_SUCCESS;
 
-	cmd.vdev_id = pmo_vdev_get_id(vdev);
-	cmd.operation = pmo_action_wakeup_set;
+	cmd = qdf_mem_malloc(sizeof(*cmd));
+	if (!cmd) {
+		pmo_err("memory allocation failed for wakeup set params");
+		return QDF_STATUS_E_NOMEM;
+	}
+
+	cmd->vdev_id = pmo_vdev_get_id(vdev);
+	cmd->operation = pmo_action_wakeup_set;
 
 	if (suspend_type == QDF_SYSTEM_SUSPEND)
-		cmd.action_category_map[i++] =
+		cmd->action_category_map[i++] =
 			SYSTEM_SUSPEND_ALLOWED_ACTION_FRAMES_BITMAP0;
 	else
-		cmd.action_category_map[i++] =
+		cmd->action_category_map[i++] =
 				RUNTIME_PM_ALLOWED_ACTION_FRAMES_BITMAP0;
 
-	cmd.action_category_map[i++] = ALLOWED_ACTION_FRAMES_BITMAP1;
-	cmd.action_category_map[i++] = ALLOWED_ACTION_FRAMES_BITMAP2;
-	cmd.action_category_map[i++] = ALLOWED_ACTION_FRAMES_BITMAP3;
-	cmd.action_category_map[i++] = ALLOWED_ACTION_FRAMES_BITMAP4;
-	cmd.action_category_map[i++] = ALLOWED_ACTION_FRAMES_BITMAP5;
-	cmd.action_category_map[i++] = ALLOWED_ACTION_FRAMES_BITMAP6;
-	cmd.action_category_map[i++] = ALLOWED_ACTION_FRAMES_BITMAP7;
+	cmd->action_category_map[i++] = ALLOWED_ACTION_FRAMES_BITMAP1;
+	cmd->action_category_map[i++] = ALLOWED_ACTION_FRAMES_BITMAP2;
+	cmd->action_category_map[i++] = ALLOWED_ACTION_FRAMES_BITMAP3;
+	cmd->action_category_map[i++] = ALLOWED_ACTION_FRAMES_BITMAP4;
+	cmd->action_category_map[i++] = ALLOWED_ACTION_FRAMES_BITMAP5;
+	cmd->action_category_map[i++] = ALLOWED_ACTION_FRAMES_BITMAP6;
+	cmd->action_category_map[i++] = ALLOWED_ACTION_FRAMES_BITMAP7;
 
-	set_action_id_drop_pattern_for_spec_mgmt(cmd.action_per_category);
-	set_action_id_drop_pattern_for_public_action(cmd.action_per_category);
+	set_action_id_drop_pattern_for_spec_mgmt(cmd->action_per_category);
+	set_action_id_drop_pattern_for_public_action(cmd->action_per_category);
+	set_action_id_drop_pattern_for_block_ack(&cmd->action_category_map[0]);
 
 	for (i = 0; i < PMO_SUPPORTED_ACTION_CATE_ELE_LIST; i++) {
 		if (i < ALLOWED_ACTION_FRAME_MAP_WORDS)
 			pmo_debug("%d action Wakeup pattern 0x%x in fw",
-				  i, cmd.action_category_map[i]);
+				  i, cmd->action_category_map[i]);
 		else
-			cmd.action_category_map[i] = 0;
+			cmd->action_category_map[i] = 0;
 	}
 
 	pmo_debug("Spectrum mgmt action id drop bitmap: 0x%x",
-			cmd.action_per_category[PMO_MAC_ACTION_SPECTRUM_MGMT]);
+			cmd->action_per_category[PMO_MAC_ACTION_SPECTRUM_MGMT]);
 	pmo_debug("Public action id drop bitmap: 0x%x",
-			cmd.action_per_category[PMO_MAC_ACTION_PUBLIC_USAGE]);
+			cmd->action_per_category[PMO_MAC_ACTION_PUBLIC_USAGE]);
 
 	/*  config action frame patterns */
-	status = pmo_tgt_send_action_frame_pattern_req(vdev, &cmd);
+	status = pmo_tgt_send_action_frame_pattern_req(vdev, cmd);
 	if (status != QDF_STATUS_SUCCESS)
 		pmo_err("Failed to config wow action frame map, ret %d",
 			status);
+
+	qdf_mem_free(cmd);
 
 	return status;
 }
@@ -439,17 +488,25 @@ pmo_register_action_frame_patterns(struct wlan_objmgr_vdev *vdev,
 QDF_STATUS
 pmo_clear_action_frame_patterns(struct wlan_objmgr_vdev *vdev)
 {
-	struct pmo_action_wakeup_set_params cmd = {0};
+	struct pmo_action_wakeup_set_params *cmd;
 	QDF_STATUS status = QDF_STATUS_SUCCESS;
 
-	cmd.vdev_id = pmo_vdev_get_id(vdev);
-	cmd.operation = pmo_action_wakeup_reset;
+	cmd = qdf_mem_malloc(sizeof(*cmd));
+	if (!cmd) {
+		pmo_err("memory allocation failed for wakeup set params");
+		return QDF_STATUS_E_NOMEM;
+	}
+
+	cmd->vdev_id = pmo_vdev_get_id(vdev);
+	cmd->operation = pmo_action_wakeup_reset;
 
 	/*  clear action frame pattern */
-	status = pmo_tgt_send_action_frame_pattern_req(vdev, &cmd);
+	status = pmo_tgt_send_action_frame_pattern_req(vdev, cmd);
 	if (QDF_IS_STATUS_ERROR(status))
 		pmo_err("Failed to clear wow action frame map, ret %d",
 			status);
+
+	qdf_mem_free(cmd);
 
 	return status;
 }

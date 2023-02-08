@@ -1,5 +1,6 @@
 /*
  * Copyright (c) 2020-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2022 Qualcomm Innovation Center, Inc. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -100,6 +101,12 @@ extern const struct nla_policy
 			      QCA_WLAN_VENDOR_ATTR_THERMAL_CMD_MAX) \
 },
 
+#define FEATURE_THERMAL_VENDOR_EVENTS                               \
+[QCA_NL80211_VENDOR_SUBCMD_THERMAL_INDEX] = {                       \
+	.vendor_id = QCA_NL80211_VENDOR_ID,                         \
+	.subcmd = QCA_NL80211_VENDOR_SUBCMD_THERMAL_EVENT,          \
+},
+
 /**
  * hdd_thermal_mitigation_register() - Register for platform specific thermal
  *                                     mitigation support
@@ -141,28 +148,52 @@ int wlan_hdd_pld_set_thermal_mitigation(struct device *dev,
 #ifdef FEATURE_WPSS_THERMAL_MITIGATION
 /**
  * hdd_thermal_fill_clientid_priority() - fill the client id/priority
- *
+ * @hdd_ctx: pointer to hdd contex structure
  * @mon_id: Thermal monitor id ie.. apps or wpss
- * @priority: Priority of the client to be considered
+ * @priority_apps: Priority of the apps client to be considered
+ * @priority_wpps: Priority of the wpps client to be considered
+ * @params: pointer to thermal mitigation parameters
  *
- * Fill the clientid/priority for the firmware to consider.
+ * Fill the clientid/priority for the firmwaire to consider.
  *
  * Return: none
  */
 void
-hdd_thermal_fill_clientid_priority(uint8_t mon_id, uint8_t priority_apps,
-				   uint8_t priority_wpps,
+hdd_thermal_fill_clientid_priority(struct hdd_context *hdd_ctx, uint8_t mon_id,
+				   uint8_t priority_apps, uint8_t priority_wpps,
 				   struct thermal_mitigation_params *params);
 #else
 static inline void
-hdd_thermal_fill_clientid_priority(uint8_t mon_id, uint8_t priority_apps,
-				   uint8_t priority_wpps,
+hdd_thermal_fill_clientid_priority(struct hdd_context *hdd_ctx, uint8_t mon_id,
+				   uint8_t priority_apps, uint8_t priority_wpps,
 				   struct thermal_mitigation_params *params)
 {
 }
 #endif
+
+/**
+ * hdd_thermal_register_callbacks() - register thermal event callback
+ *  to be called by fwol thermal layer
+ * @hdd_ctx: hdd context
+ *
+ * The callback will be invoked by fwol thermal layer when the target
+ * indicate thermal throttle level changed. Host will report the new
+ * level to upper layer by vendor command event.
+ *
+ * Return: none
+ */
+void hdd_thermal_register_callbacks(struct hdd_context *hdd_ctx);
+
+/**
+ * hdd_thermal_unregister_callbacks() - unregister thermal event callback
+ * @hdd_ctx: hdd context
+ *
+ * Return: none
+ */
+void hdd_thermal_unregister_callbacks(struct hdd_context *hdd_ctx);
 #else
 #define FEATURE_THERMAL_VENDOR_COMMANDS
+#define FEATURE_THERMAL_VENDOR_EVENTS
 
 static inline bool wlan_hdd_thermal_config_support(void)
 {
@@ -194,6 +225,15 @@ int wlan_hdd_pld_set_thermal_mitigation(struct device *dev,
 	return 0;
 }
 
+static inline void
+hdd_thermal_register_callbacks(struct hdd_context *hdd_ctx)
+{
+}
+
+static inline void
+hdd_thermal_unregister_callbacks(struct hdd_context *hdd_ctx)
+{
+}
 #endif /* FEATURE_THERMAL_VENDOR_COMMANDS */
 
 #ifdef THERMAL_STATS_SUPPORT

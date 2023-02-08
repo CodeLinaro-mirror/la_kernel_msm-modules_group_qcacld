@@ -1,5 +1,6 @@
 /*
- * Copyright (c) 2012-2020 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2012-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2022 Qualcomm Innovation Center, Inc. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -33,6 +34,7 @@
 #include "sir_common.h"
 #include "sir_api.h"
 #include "sir_mac_prot_def.h"
+#include <../../core/src/wlan_cm_vdev_api.h>
 
 /* Functions for sending responses up the stack */
 
@@ -92,6 +94,26 @@ void lim_send_sme_join_reassoc_rsp(struct mac_context *mac_ctx,
 				   uint16_t prot_status_code,
 				   struct pe_session *session_entry,
 				   uint8_t vdev_id);
+
+/**
+ * lim_cm_send_connect_rsp() - Send Response to Upper Layers
+ * @mac_ctx: Pointer to Global MAC structure
+ * @pe_session: PE Session Info
+ * @req: connect req if pe session is NULL
+ * @reason: reason of failure, valid only if status is failure
+ * @connect_status: Indicates the staus of the req
+ * @status_code: Protocol Status Code
+ * @is_reassoc: if reassoc resp
+ *
+ * Return: None
+ */
+void lim_cm_send_connect_rsp(struct mac_context *mac_ctx,
+			     struct pe_session *pe_session,
+			     struct cm_vdev_join_req *req,
+			     enum wlan_cm_connect_fail_reason reason,
+			     QDF_STATUS connect_status,
+			     enum wlan_status_code status_code,
+			     bool is_reassoc);
 
 /**
  * lim_prepare_disconnect_done_ind() - Prepares the disconnect done ind message
@@ -155,9 +177,6 @@ void lim_send_sme_deauth_ntf(struct mac_context *mac, tSirMacAddr peerMacAddr,
 void lim_send_sme_disassoc_ind(struct mac_context *, tpDphHashNode, struct pe_session *);
 void lim_send_sme_deauth_ind(struct mac_context *, tpDphHashNode,
 			     struct pe_session *pe_session);
-void lim_send_sme_wm_status_change_ntf(struct mac_context *, tSirSmeStatusChangeCode,
-				       uint32_t *, uint16_t, uint8_t);
-
 /**
  * lim_send_sme_set_context_rsp() - Send set context response to upper layer
  * @mac: Pointer to Global MAC structure
@@ -189,6 +208,13 @@ void lim_send_sme_set_context_rsp(struct mac_context *mac,
 void lim_handle_delete_bss_rsp(struct mac_context *mac,
 				struct del_bss_resp *del_bss_rsp);
 
+/**
+ * lim_handle_csa_offload_msg() - Handle CSA offload message
+ * @mac_ctx:         pointer to global adapter context
+ * @msg:             Message pointer.
+ *
+ * Return: None
+ */
 void lim_handle_csa_offload_msg(struct mac_context *mac_ctx,
 				struct scheduler_msg *msg);
 
@@ -244,11 +270,16 @@ void
 lim_process_beacon_tx_success_ind(struct mac_context *mac, uint16_t msgType,
 				  void *event);
 
-typedef enum {
-	lim_csa_ie_present = 0x00000001,
-	lim_xcsa_ie_present = 0x00000002,
-	lim_wbw_ie_present = 0x00000004,
-	lim_cswarp_ie_present = 0x00000008,
-} lim_csa_event_ies_present_flag;
+#ifdef WLAN_FEATURE_11BE_MLO
+/**
+ * lim_handle_mlo_sta_csa_param() - handle mlo sta csa parameters
+ * @vdev: vdev
+ * @csa_params: csa parameters
+ *
+ * Return: None
+ */
+void lim_handle_mlo_sta_csa_param(struct wlan_objmgr_vdev *vdev,
+				  struct csa_offload_params *csa_params);
+#endif /* WLAN_FEATURE_11BE_MLO */
 
 #endif /* __LIM_SEND_SME_RSP_H */

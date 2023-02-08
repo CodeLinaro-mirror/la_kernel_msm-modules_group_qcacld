@@ -1,5 +1,6 @@
 /*
  * Copyright (c) 2013-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2021 Qualcomm Innovation Center, Inc. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -30,6 +31,11 @@
 #include <wlan_hdd_softap_tx_rx.h>
 #include <linux/inetdevice.h>
 #include <qdf_trace.h>
+/* Test against msm kernel version */
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0)) && \
+	IS_ENABLED(CONFIG_SCHED_WALT)
+#include <linux/sched/walt.h>
+#endif
 
 void hdd_ipa_set_tx_flow_info(void)
 {
@@ -58,16 +64,12 @@ void hdd_ipa_set_tx_flow_info(void)
 	wlan_net_dev_ref_dbgid dbgid = NET_DEV_HOLD_IPA_SET_TX_FLOW_INFO;
 
 	hdd_ctx = cds_get_context(QDF_MODULE_ID_HDD);
-	if (!hdd_ctx) {
-		hdd_err("HDD context is NULL");
+	if (!hdd_ctx)
 		return;
-	}
 
 	cds_ctx = cds_get_context(QDF_MODULE_ID_QDF);
-	if (!cds_ctx) {
-		hdd_err("Invalid CDS Context");
+	if (!cds_ctx)
 		return;
-	}
 
 	psoc = hdd_ctx->psoc;
 
@@ -76,8 +78,7 @@ void hdd_ipa_set_tx_flow_info(void)
 		switch (adapter->device_mode) {
 		case QDF_STA_MODE:
 			sta_ctx = WLAN_HDD_GET_STATION_CTX_PTR(adapter);
-			if (eConnectionState_Associated ==
-			    sta_ctx->conn_info.conn_state) {
+			if (hdd_cm_is_vdev_associated(adapter)) {
 				staChannel = wlan_reg_freq_to_chan(
 						hdd_ctx->pdev,
 						sta_ctx->conn_info.chan_freq);
@@ -90,8 +91,7 @@ void hdd_ipa_set_tx_flow_info(void)
 			break;
 		case QDF_P2P_CLIENT_MODE:
 			sta_ctx = WLAN_HDD_GET_STATION_CTX_PTR(adapter);
-			if (eConnectionState_Associated ==
-			    sta_ctx->conn_info.conn_state) {
+			if (hdd_cm_is_vdev_associated(adapter)) {
 				p2pChannel = wlan_reg_freq_to_chan(
 					hdd_ctx->pdev,
 					sta_ctx->conn_info.chan_freq);
@@ -327,7 +327,8 @@ void hdd_ipa_set_tx_flow_info(void)
 	}
 }
 
-#if defined(QCA_CONFIG_SMP) && defined(PF_WAKE_UP_IDLE)
+#if (defined(QCA_CONFIG_SMP) && defined(PF_WAKE_UP_IDLE)) ||\
+	IS_ENABLED(CONFIG_SCHED_WALT)
 /**
  * hdd_ipa_get_wake_up_idle() - Get PF_WAKE_UP_IDLE flag in the task structure
  *
@@ -363,6 +364,7 @@ static void hdd_ipa_set_wake_up_idle(bool wake_up_idle)
 }
 #endif
 
+#ifdef QCA_CONFIG_SMP
 /**
  * hdd_ipa_send_to_nw_stack() - Check if IPA supports NAPI
  * polling during RX
@@ -384,6 +386,15 @@ static int hdd_ipa_send_to_nw_stack(qdf_nbuf_t skb)
 		result = netif_rx_ni(skb);
 	return result;
 }
+#else
+static int hdd_ipa_send_to_nw_stack(qdf_nbuf_t skb)
+{
+	int result;
+
+	result = netif_rx_ni(skb);
+	return result;
+}
+#endif
 
 #ifdef QCA_CONFIG_SMP
 
@@ -444,6 +455,7 @@ void hdd_ipa_send_nbuf_to_network(qdf_nbuf_t nbuf, qdf_netdev_t dev)
 	int result;
 	unsigned int cpu_index;
 	uint32_t enabled;
+	struct hdd_tx_rx_stats *stats;
 
 	if (hdd_validate_adapter(adapter)) {
 		kfree_skb(nbuf);
@@ -455,6 +467,7 @@ void hdd_ipa_send_nbuf_to_network(qdf_nbuf_t nbuf, qdf_netdev_t dev)
 		return;
 	}
 
+	stats = &adapter->hdd_stats.tx_rx_stats;
 	hdd_ipa_update_rx_mcbc_stats(adapter, nbuf);
 
 	if ((adapter->device_mode == QDF_SAP_MODE) &&
@@ -491,7 +504,7 @@ void hdd_ipa_send_nbuf_to_network(qdf_nbuf_t nbuf, qdf_netdev_t dev)
 
 	cpu_index = wlan_hdd_get_cpu();
 
-	++adapter->hdd_stats.tx_rx_stats.rx_packets[cpu_index];
+	++stats->per_cpu[cpu_index].rx_packets;
 
 	/*
 	 * Update STA RX exception packet stats.
@@ -503,9 +516,9 @@ void hdd_ipa_send_nbuf_to_network(qdf_nbuf_t nbuf, qdf_netdev_t dev)
 
 	result = hdd_ipa_aggregated_rx_ind(nbuf);
 	if (result == NET_RX_SUCCESS)
-		++adapter->hdd_stats.tx_rx_stats.rx_delivered[cpu_index];
+		++stats->per_cpu[cpu_index].rx_delivered;
 	else
-		++adapter->hdd_stats.tx_rx_stats.rx_refused[cpu_index];
+		++stats->per_cpu[cpu_index].rx_refused;
 
 	/*
 	 * Restore PF_WAKE_UP_IDLE flag in the task structure
@@ -519,10 +532,8 @@ void hdd_ipa_set_mcc_mode(bool mcc_mode)
 	struct hdd_context *hdd_ctx;
 
 	hdd_ctx = cds_get_context(QDF_MODULE_ID_HDD);
-	if (!hdd_ctx) {
-		hdd_err("HDD context is NULL");
+	if (!hdd_ctx)
 		return;
-	}
 
 	ucfg_ipa_set_mcc_mode(hdd_ctx->pdev, mcc_mode);
 }
