@@ -89,7 +89,7 @@
 #define ADDBA_TXAGGR_SIZE_HELIUM 64
 #define ADDBA_TXAGGR_SIZE_LITHIUM 256
 
-static bool is_wakeup_event_console_logs_enabled = false;
+static bool is_wakeup_event_console_logs_enabled = true;
 
 void wma_set_wakeup_logs_to_console(bool value)
 {
