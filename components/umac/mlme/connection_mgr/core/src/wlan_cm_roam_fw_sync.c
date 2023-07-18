@@ -958,10 +958,13 @@ QDF_STATUS cm_fw_roam_complete(struct cnx_mgr *cm_ctx, void *data)
 		roam_synch_data->hw_mode_trans_ind.vdev_mac_map,
 		0, NULL, psoc);
 
-	if (roam_synch_data->pmk_len)
+	if (roam_synch_data->pmk_len) {
+		mlme_debug("Received pmk in roam sync. Length: %d",
+			   roam_synch_data->pmk_len);
 		cm_check_and_set_sae_single_pmk_cap(psoc, vdev_id,
 						    roam_synch_data->pmk,
 						    roam_synch_data->pmk_len);
+	}
 
 	cm_csr_send_set_ie(cm_ctx->vdev);
 
@@ -1182,6 +1185,10 @@ static QDF_STATUS cm_handle_ho_fail(struct scheduler_msg *msg)
 		mlme_debug("Roam req found, get cm id to remove it, before disconnect");
 		cm_id = roam_req->cm_id;
 	}
+	/* CPU freq is boosted during roam sync to improve roam latency,
+	 * upon HO failure reset that request to restore cpu freq back to normal
+	 */
+	mlme_cm_osif_perfd_reset_cpufreq();
 
 	cm_sm_deliver_event(vdev, WLAN_CM_SM_EV_ROAM_HO_FAIL,
 			    sizeof(wlan_cm_id), &cm_id);
