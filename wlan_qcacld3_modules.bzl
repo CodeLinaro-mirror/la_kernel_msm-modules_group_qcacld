@@ -1,6 +1,6 @@
 load("//build/bazel_common_rules/dist:dist.bzl", "copy_to_dist_dir")
 load("//build/kernel/kleaf:kernel.bzl", "ddk_module")
-load("//msm-kernel:target_variants.bzl", "get_all_variants")
+load("//private/msm-google:target_variants.bzl", "get_all_variants")
 
 _target_chipset_map = {
 	"blair":[
@@ -1939,7 +1939,7 @@ def _define_module_for_target_variant_chipset(target, variant, chipset):
     cmd = 'touch "$@"\n'
     for feature_grep in feature_grep_map:
         cmd += """
-          if grep -qF "{pattern}" $(location //msm-kernel:{file}); then
+          if grep -qF "{pattern}" $(location //private/msm-google:{file}); then
             echo "#define {flag} (1)" >> "$@"
           fi
         """.format(
@@ -1950,7 +1950,7 @@ def _define_module_for_target_variant_chipset(target, variant, chipset):
 
     grepSrcFiles = []
     for e in feature_grep_map:
-        grepSrcFiles.append("//msm-kernel:{}".format(e["file"]))
+        grepSrcFiles.append("//private/msm-google:{}".format(e["file"]))
 
     depsetSrc = depset(grepSrcFiles)
     native.genrule(
@@ -2007,14 +2007,14 @@ def _define_module_for_target_variant_chipset(target, variant, chipset):
         conditional_srcs = _conditional_srcs,
         copts = copts,
         out = out,
-        kernel_build = "//msm-kernel:{}".format(tv),
+        kernel_build = "//private/google-modules/soc/msm:msm_kernel_build",
         deps = [
-            "//vendor/qcom/opensource/monaco/wlan/platform:{}_icnss2".format(tv),
-            "//vendor/qcom/opensource/monaco/wlan/platform:{}_cnss_prealloc".format(tv),
-            "//vendor/qcom/opensource/monaco/wlan/platform:{}_cnss_utils".format(tv),
-            "//vendor/qcom/opensource/monaco/wlan/platform:{}_cnss_nl".format(tv),
-            "//msm-kernel:all_headers",
-            "//vendor/qcom/opensource/monaco/wlan/platform:wlan-platform-headers",
+            "//private/msm-google-modules/wlan/platform:{}_icnss2".format(tv),
+            "//private/msm-google-modules/wlan/platform:{}_cnss_prealloc".format(tv),
+            "//private/msm-google-modules/wlan/platform:{}_cnss_utils".format(tv),
+            "//private/msm-google-modules/wlan/platform:{}_cnss_nl".format(tv),
+            "//private/msm-google:all_headers",
+            "//private/msm-google-modules/wlan/platform:wlan-platform-headers",
         ],
     )
 
